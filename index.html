@@ -1,0 +1,890 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#2563eb" />
+  <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+  <title>miinshare · 局域网剪贴板</title>
+  <style>
+    :root {
+      --bg: #f4f6f9;
+      --card: #ffffff;
+      --text: #18202c;
+      --muted: #64748b;
+      --border: #e2e8f0;
+      --primary: #2563eb;
+      --primary-active: #1d4ed8;
+      --success: #16a34a;
+      --warn: #d97706;
+      --danger: #dc2626;
+      --surface: #f8fafc;
+      --radius: 14px;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0f172a;
+        --card: #1e293b;
+        --text: #f1f5f9;
+        --muted: #94a3b8;
+        --border: #334155;
+        --primary: #3b82f6;
+        --primary-active: #2563eb;
+        --surface: #0f172a;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 12px 12px 32px;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+    .container {
+      max-width: 680px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 4px 2px;
+    }
+    .brand {
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
+    }
+    .brand h1 {
+      margin: 0;
+      font-size: 20px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+    .brand span {
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 500;
+      background: var(--card);
+      border: 1px solid var(--border);
+      color: var(--muted);
+      white-space: nowrap;
+    }
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--muted);
+    }
+    .dot.ok { background: var(--success); }
+    .dot.warn { background: var(--warn); }
+    .dot.err { background: var(--danger); }
+
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 14px;
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+    }
+    .card-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+    .card-title {
+      margin: 0;
+      font-size: 15px;
+      font-weight: 600;
+    }
+    .meta {
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .current-box {
+      width: 100%;
+      min-height: 88px;
+      max-height: 220px;
+      overflow-y: auto;
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      white-space: pre-wrap;
+      word-break: break-word;
+      font-size: 14px;
+      margin-bottom: 10px;
+    }
+    .current-box.empty {
+      color: var(--muted);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    textarea {
+      width: 100%;
+      min-height: 112px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      font: inherit;
+      font-size: 15px;
+      resize: vertical;
+      outline: none;
+    }
+    textarea:focus {
+      border-color: var(--primary);
+    }
+    textarea.over-limit {
+      border-color: var(--danger);
+    }
+    .counter-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin: 6px 0 10px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .counter-row.over-limit {
+      color: var(--danger);
+      font-weight: 600;
+    }
+    .btn-row {
+      display: flex;
+      gap: 8px;
+    }
+    button {
+      appearance: none;
+      border: none;
+      border-radius: 10px;
+      padding: 11px 14px;
+      font: inherit;
+      font-size: 15px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: opacity 0.15s ease, transform 0.05s ease;
+    }
+    button:active { transform: scale(0.98); }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    .btn-primary {
+      background: var(--primary);
+      color: #fff;
+      flex: 1;
+    }
+    .btn-primary:active { background: var(--primary-active); }
+    .btn-secondary {
+      background: var(--surface);
+      color: var(--text);
+      border: 1px solid var(--border);
+    }
+    .btn-sm {
+      padding: 6px 10px;
+      font-size: 13px;
+      border-radius: 8px;
+      font-weight: 500;
+    }
+    .banner {
+      display: none;
+      padding: 10px 12px;
+      border-radius: 10px;
+      font-size: 13px;
+      background: rgba(220, 38, 38, 0.12);
+      color: var(--danger);
+      border: 1px solid rgba(220, 38, 38, 0.35);
+    }
+    .banner.show { display: block; }
+
+    .history-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .history-empty {
+      text-align: center;
+      color: var(--muted);
+      font-size: 13px;
+      padding: 16px 0;
+    }
+    .history-item {
+      border: 1px solid var(--border);
+      background: var(--surface);
+      border-radius: 10px;
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .history-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .tag {
+      display: inline-block;
+      padding: 1px 6px;
+      border-radius: 6px;
+      font-size: 11px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      color: var(--text);
+    }
+    .history-text {
+      white-space: pre-wrap;
+      word-break: break-word;
+      font-size: 14px;
+      max-height: 4.5em;
+      overflow: hidden;
+      cursor: pointer;
+    }
+    .history-text.expanded {
+      max-height: none;
+    }
+    .history-actions {
+      display: flex;
+      gap: 8px;
+    }
+    .file-item {
+      border: 1px solid var(--border);
+      background: var(--surface);
+      border-radius: 10px;
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .file-thumb {
+      max-width: 100%;
+      max-height: 180px;
+      border-radius: 8px;
+      object-fit: contain;
+      background: var(--card);
+      border: 1px solid var(--border);
+    }
+    .file-name {
+      font-size: 14px;
+      font-weight: 600;
+      word-break: break-all;
+    }
+    .upload-status {
+      font-size: 12px;
+      color: var(--primary);
+      min-height: 18px;
+      margin-top: 6px;
+    }
+
+    .toast {
+      position: fixed;
+      left: 50%;
+      bottom: 24px;
+      transform: translateX(-50%) translateY(20px);
+      background: rgba(15, 23, 42, 0.92);
+      color: #fff;
+      padding: 9px 16px;
+      border-radius: 999px;
+      font-size: 13px;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s ease, transform 0.2s ease;
+      z-index: 100;
+      max-width: 90vw;
+      text-align: center;
+    }
+    .toast.show {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div class="brand">
+        <h1>miinshare</h1>
+        <span>v0.5.2 · 局域网剪贴板</span>
+      </div>
+      <div class="status-pill" id="statusPill">
+        <span class="dot" id="statusDot"></span>
+        <span id="statusText">连接中…</span>
+      </div>
+    </header>
+
+    <div class="banner" id="errorBanner"></div>
+
+    <!-- 电脑当前剪贴板 -->
+    <section class="card">
+      <div class="card-header">
+        <h2 class="card-title">电脑当前剪贴板</h2>
+        <span class="meta" id="currentMeta">等待同步</span>
+      </div>
+      <div class="current-box empty" id="currentBox">暂无剪贴板文本</div>
+      <div class="btn-row">
+        <button type="button" class="btn-primary" id="copyCurrentBtn" disabled>一键复制到手机</button>
+        <button type="button" class="btn-secondary" id="refreshBtn">刷新</button>
+      </div>
+    </section>
+
+    <!-- 发送文本到电脑 -->
+    <section class="card">
+      <div class="card-header">
+        <h2 class="card-title">发送到电脑</h2>
+        <span class="meta" id="limitMeta">上限 1 MB</span>
+      </div>
+      <textarea id="sendInput" placeholder="在此输入或粘贴文本，点击发送后将直接写入电脑剪贴板…"></textarea>
+      <div class="counter-row" id="counterRow">
+        <span id="byteCounter">0 B / 1.00 MB</span>
+        <span id="limitHint"></span>
+      </div>
+      <div class="btn-row">
+        <button type="button" class="btn-primary" id="sendBtn">发送到电脑</button>
+        <button type="button" class="btn-secondary" id="clearBtn">清空</button>
+      </div>
+    </section>
+
+    <!-- 文件与截图互传 -->
+    <section class="card">
+      <div class="card-header">
+        <h2 class="card-title">文件与截图互传</h2>
+        <span class="meta" id="fileLimitMeta">单文件上限 200 MB</span>
+      </div>
+      <input type="file" id="fileInput" multiple style="display:none" />
+      <div class="btn-row">
+        <button type="button" class="btn-primary" id="pickFileBtn">选择文件 / 图片发到电脑</button>
+      </div>
+      <div class="upload-status" id="uploadStatus">支持电脑 Ctrl+C 复制文件或截图自动推送，也支持从手机上传到电脑</div>
+      <div class="history-list" id="fileList" style="margin-top:10px">
+        <div class="history-empty">暂无共享文件或截图</div>
+      </div>
+    </section>
+
+    <!-- 历史记录 -->
+    <section class="card">
+      <div class="card-header">
+        <h2 class="card-title">历史记录（仅内存）</h2>
+        <span class="meta" id="historyCount">0 / 100</span>
+      </div>
+      <div class="history-list" id="historyList">
+        <div class="history-empty">暂无历史记录</div>
+      </div>
+    </section>
+
+    <footer style="text-align:center;font-size:12px;color:var(--muted);padding:4px 0 8px;">
+      <a href="https://github.com/AODRAS/miinshare" target="_blank" rel="noopener noreferrer" style="color:var(--primary);text-decoration:underline;">GitHub 开源仓库：github.com/AODRAS/miinshare</a>
+    </footer>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script>
+    (() => {
+      const params = new URLSearchParams(window.location.search);
+      const TOKEN = (params.get("token") || "").trim();
+      const SHARED_INIT = params.get("shared");
+      const encoder = new TextEncoder();
+
+      // 动态注入带当前 token 的 PWA manifest 并注册极简 Service Worker
+      if (TOKEN) {
+        const mf = document.createElement("link");
+        mf.rel = "manifest";
+        mf.href = `/manifest.webmanifest?token=${encodeURIComponent(TOKEN)}`;
+        document.head.appendChild(mf);
+        if ("serviceWorker" in navigator) {
+          navigator.serviceWorker.register("/sw.js").catch(() => {});
+        }
+      }
+
+      let state = {
+        version: -1,
+        max_bytes: 1048576,
+        max_file_bytes: 209715200,
+        current: null,
+        history: [],
+        files: [],
+      };
+      let eventSource = null;
+      let pollTimer = null;
+      let toastTimer = null;
+      let authFailed = false;
+
+      const statusDot = document.getElementById("statusDot");
+      const statusText = document.getElementById("statusText");
+      const errorBanner = document.getElementById("errorBanner");
+      const currentMeta = document.getElementById("currentMeta");
+      const currentBox = document.getElementById("currentBox");
+      const copyCurrentBtn = document.getElementById("copyCurrentBtn");
+      const refreshBtn = document.getElementById("refreshBtn");
+      const limitMeta = document.getElementById("limitMeta");
+      const sendInput = document.getElementById("sendInput");
+      const counterRow = document.getElementById("counterRow");
+      const byteCounter = document.getElementById("byteCounter");
+      const limitHint = document.getElementById("limitHint");
+      const sendBtn = document.getElementById("sendBtn");
+      const clearBtn = document.getElementById("clearBtn");
+      const historyCount = document.getElementById("historyCount");
+      const historyList = document.getElementById("historyList");
+      const fileLimitMeta = document.getElementById("fileLimitMeta");
+      const fileInput = document.getElementById("fileInput");
+      const pickFileBtn = document.getElementById("pickFileBtn");
+      const uploadStatus = document.getElementById("uploadStatus");
+      const fileList = document.getElementById("fileList");
+      const toastEl = document.getElementById("toast");
+
+      function showToast(msg) {
+        toastEl.textContent = msg;
+        toastEl.classList.add("show");
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => toastEl.classList.remove("show"), 2000);
+      }
+
+      function showError(msg) {
+        if (!msg) {
+          errorBanner.classList.remove("show");
+          errorBanner.textContent = "";
+          return;
+        }
+        errorBanner.textContent = msg;
+        errorBanner.classList.add("show");
+      }
+
+      function setStatus(kind, text) {
+        statusDot.className = "dot " + kind;
+        statusText.textContent = text;
+      }
+
+      function formatBytes(n) {
+        if (n < 1024) return n + " B";
+        if (n < 1024 * 1024) return (n / 1024).toFixed(1) + " KB";
+        return (n / (1024 * 1024)).toFixed(2) + " MB";
+      }
+
+      function sourceLabel(src) {
+        return src === "phone" ? "来自手机" : "来自电脑";
+      }
+
+      function fallbackCopySync(text) {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        ta.setAttribute("readonly", "");
+        ta.style.position = "fixed";
+        ta.style.top = "-9999px";
+        ta.style.left = "-9999px";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.focus();
+        ta.select();
+        ta.setSelectionRange(0, text.length);
+        let ok = false;
+        try {
+          ok = document.execCommand("copy");
+        } catch (_) {
+          ok = false;
+        }
+        document.body.removeChild(ta);
+        return ok;
+      }
+
+      // 必须由用户点击事件同步触发，兼顾 HTTPS Clipboard API 与局域网 HTTP 降级
+      function copyToPhoneClipboard(text) {
+        if (typeof text !== "string" || text.length === 0) {
+          showToast("内容为空，无需复制");
+          return;
+        }
+        if (window.isSecureContext && navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(
+            () => showToast("已复制到手机剪贴板"),
+            () => {
+              if (fallbackCopySync(text)) {
+                showToast("已复制到手机剪贴板");
+              } else {
+                showToast("复制失败，请手动长按选择复制");
+              }
+            }
+          );
+          return;
+        }
+        if (fallbackCopySync(text)) {
+          showToast("已复制到手机剪贴板");
+        } else {
+          showToast("复制失败，请手动长按选择复制");
+        }
+      }
+
+      function updateByteCounter() {
+        const bytes = encoder.encode(sendInput.value).length;
+        const max = state.max_bytes || 1048576;
+        byteCounter.textContent = `${formatBytes(bytes)} / ${formatBytes(max)}`;
+        const over = bytes > max;
+        counterRow.classList.toggle("over-limit", over);
+        sendInput.classList.toggle("over-limit", over);
+        limitHint.textContent = over ? "已超过上限，发送将被拒绝" : "";
+      }
+
+      function renderState(next) {
+        state = next;
+        limitMeta.textContent = `上限 ${formatBytes(state.max_bytes)}`;
+        if (state.max_file_bytes) {
+          fileLimitMeta.textContent = `单文件上限 ${formatBytes(state.max_file_bytes)}`;
+        }
+        updateByteCounter();
+        renderFiles(Array.isArray(state.files) ? state.files : []);
+
+        if (state.current && typeof state.current.text === "string") {
+          currentBox.classList.remove("empty");
+          currentBox.textContent = state.current.text;
+          currentMeta.textContent = `${sourceLabel(state.current.source)} · ${state.current.timestamp} · ${formatBytes(state.current.size_bytes)}`;
+          copyCurrentBtn.disabled = false;
+        } else {
+          currentBox.classList.add("empty");
+          currentBox.textContent = "暂无剪贴板文本";
+          currentMeta.textContent = "等待同步";
+          copyCurrentBtn.disabled = true;
+        }
+
+        const list = Array.isArray(state.history) ? state.history : [];
+        historyCount.textContent = `${list.length} / 100`;
+        historyList.innerHTML = "";
+        if (list.length === 0) {
+          const empty = document.createElement("div");
+          empty.className = "history-empty";
+          empty.textContent = "暂无历史记录";
+          historyList.appendChild(empty);
+          return;
+        }
+
+        const frag = document.createDocumentFragment();
+        for (const item of list) {
+          const card = document.createElement("div");
+          card.className = "history-item";
+
+          const top = document.createElement("div");
+          top.className = "history-top";
+          const left = document.createElement("span");
+          const tag = document.createElement("span");
+          tag.className = "tag";
+          tag.textContent = sourceLabel(item.source);
+          left.appendChild(tag);
+          left.appendChild(document.createTextNode(` ${item.timestamp}`));
+          const right = document.createElement("span");
+          right.textContent = formatBytes(item.size_bytes);
+          top.appendChild(left);
+          top.appendChild(right);
+
+          const textEl = document.createElement("div");
+          textEl.className = "history-text";
+          textEl.textContent = item.text;
+          textEl.title = "点击展开或收起";
+          textEl.addEventListener("click", () => textEl.classList.toggle("expanded"));
+
+          const actions = document.createElement("div");
+          actions.className = "history-actions";
+
+          const copyBtn = document.createElement("button");
+          copyBtn.type = "button";
+          copyBtn.className = "btn-secondary btn-sm";
+          copyBtn.textContent = "复制到手机";
+          copyBtn.addEventListener("click", () => copyToPhoneClipboard(item.text));
+
+          const resendBtn = document.createElement("button");
+          resendBtn.type = "button";
+          resendBtn.className = "btn-secondary btn-sm";
+          resendBtn.textContent = "发到电脑";
+          resendBtn.addEventListener("click", () => sendTextToPC(item.text, false));
+
+          actions.appendChild(copyBtn);
+          actions.appendChild(resendBtn);
+
+          card.appendChild(top);
+          card.appendChild(textEl);
+          card.appendChild(actions);
+          frag.appendChild(card);
+        }
+        historyList.appendChild(frag);
+      }
+
+      function renderFiles(files) {
+        fileList.innerHTML = "";
+        if (!files || files.length === 0) {
+          const empty = document.createElement("div");
+          empty.className = "history-empty";
+          empty.textContent = "暂无共享文件或截图";
+          fileList.appendChild(empty);
+          return;
+        }
+        const frag = document.createDocumentFragment();
+        for (const f of files) {
+          const card = document.createElement("div");
+          card.className = "file-item";
+
+          const top = document.createElement("div");
+          top.className = "history-top";
+          const left = document.createElement("span");
+          const tag = document.createElement("span");
+          tag.className = "tag";
+          tag.textContent = f.kind === "image" ? `${sourceLabel(f.source)} · 图片` : `${sourceLabel(f.source)} · 文件`;
+          left.appendChild(tag);
+          left.appendChild(document.createTextNode(` ${f.timestamp}`));
+          const right = document.createElement("span");
+          right.textContent = formatBytes(f.size_bytes);
+          top.appendChild(left);
+          top.appendChild(right);
+          card.appendChild(top);
+
+          const nameEl = document.createElement("div");
+          nameEl.className = "file-name";
+          nameEl.textContent = f.name;
+          card.appendChild(nameEl);
+
+          const dlUrl = `/api/files/${encodeURIComponent(f.id)}?token=${encodeURIComponent(TOKEN)}`;
+          if (f.kind === "image") {
+            const img = document.createElement("img");
+            img.className = "file-thumb";
+            img.loading = "lazy";
+            img.src = `${dlUrl}&inline=1`;
+            img.alt = f.name;
+            card.appendChild(img);
+          }
+
+          const actions = document.createElement("div");
+          actions.className = "history-actions";
+          const dlLink = document.createElement("a");
+          dlLink.href = dlUrl;
+          dlLink.download = f.name;
+          dlLink.style.textDecoration = "none";
+          const dlBtn = document.createElement("button");
+          dlBtn.type = "button";
+          dlBtn.className = "btn-secondary btn-sm";
+          dlBtn.textContent = f.kind === "image" ? "保存图片" : "下载文件";
+          dlLink.appendChild(dlBtn);
+          actions.appendChild(dlLink);
+          card.appendChild(actions);
+
+          frag.appendChild(card);
+        }
+        fileList.appendChild(frag);
+      }
+
+      async function uploadSelectedFiles(fileObjList) {
+        if (authFailed || !fileObjList || fileObjList.length === 0) return;
+        const maxFile = state.max_file_bytes || 209715200;
+        pickFileBtn.disabled = true;
+        let okCount = 0;
+        try {
+          for (let i = 0; i < fileObjList.length; i++) {
+            const file = fileObjList[i];
+            if (file.size > maxFile) {
+              showError(`文件「${file.name}」超过上限（${formatBytes(file.size)} > ${formatBytes(maxFile)}）`);
+              continue;
+            }
+            uploadStatus.textContent = `正在上传 (${i + 1}/${fileObjList.length})：${file.name} (${formatBytes(file.size)})…`;
+            const res = await fetch("/api/files", {
+              method: "POST",
+              headers: {
+                "X-MiinShare-Token": TOKEN,
+                "X-File-Name": encodeURIComponent(file.name || "file.bin"),
+                "Content-Type": file.type || "application/octet-stream",
+              },
+              body: file,
+            });
+            const data = await res.json().catch(() => ({}));
+            if (res.status === 403) {
+              handleAuthFailure();
+              return;
+            }
+            if (!res.ok) {
+              showError(data.error || `上传失败 (HTTP ${res.status})`);
+              continue;
+            }
+            okCount++;
+            if (data.state) renderState(data.state);
+          }
+          if (okCount > 0) {
+            showError("");
+            uploadStatus.textContent = `已成功上传 ${okCount} 个文件到电脑接收目录`;
+            showToast(`已发送 ${okCount} 个文件到电脑`);
+          }
+        } catch (_) {
+          uploadStatus.textContent = "上传中断，请检查局域网连接";
+          showToast("上传失败");
+        } finally {
+          pickFileBtn.disabled = false;
+          fileInput.value = "";
+        }
+      }
+
+      async function fetchState(silent = false) {
+        if (authFailed) return;
+        try {
+          const res = await fetch("/api/state", {
+            headers: { "X-MiinShare-Token": TOKEN },
+            cache: "no-store",
+          });
+          if (res.status === 403) {
+            handleAuthFailure();
+            return;
+          }
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const data = await res.json();
+          if (data.version !== state.version || !silent) {
+            renderState(data);
+          }
+          showError("");
+        } catch (err) {
+          if (!silent) {
+            showToast("刷新失败，请检查局域网连接");
+          }
+        }
+      }
+
+      async function sendTextToPC(text, clearAfter = true) {
+        if (authFailed) return;
+        if (typeof text !== "string" || text.length === 0) {
+          showToast("请先输入要发送的文本");
+          return;
+        }
+        sendBtn.disabled = true;
+        try {
+          const res = await fetch("/api/clipboard", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json; charset=utf-8",
+              "X-MiinShare-Token": TOKEN,
+            },
+            body: JSON.stringify({ text }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (res.status === 403) {
+            handleAuthFailure();
+            return;
+          }
+          if (res.status === 413) {
+            const msg = data.error || "文本超过上限，已被服务端拒绝";
+            showError(msg);
+            showToast("文本超限，发送失败");
+            return;
+          }
+          if (!res.ok) {
+            const msg = data.error || `发送失败 (HTTP ${res.status})`;
+            showError(msg);
+            showToast("发送失败");
+            return;
+          }
+          showError("");
+          renderState(data);
+          if (clearAfter) {
+            sendInput.value = "";
+            updateByteCounter();
+          }
+          showToast("已发送到电脑剪贴板");
+        } catch (_) {
+          showToast("网络异常，无法连接电脑");
+        } finally {
+          sendBtn.disabled = false;
+        }
+      }
+
+      function handleAuthFailure() {
+        authFailed = true;
+        if (eventSource) {
+          eventSource.close();
+          eventSource = null;
+        }
+        stopFallbackPolling();
+        setStatus("err", "令牌无效");
+        showError("访问令牌无效或服务已重启（403），请重新扫描电脑终端上的二维码。");
+      }
+
+      function startFallbackPolling() {
+        if (pollTimer || authFailed) return;
+        pollTimer = setInterval(() => fetchState(true), 1500);
+      }
+
+      function stopFallbackPolling() {
+        if (pollTimer) {
+          clearInterval(pollTimer);
+          pollTimer = null;
+        }
+      }
+
+      function connectSSE() {
+        if (!TOKEN) {
+          handleAuthFailure();
+          return;
+        }
+        if (typeof EventSource === "undefined") {
+          setStatus("warn", "轮询同步");
+          startFallbackPolling();
+          return;
+        }
+        eventSource = new EventSource(`/api/events?token=${encodeURIComponent(TOKEN)}`);
+        eventSource.addEventListener("open", () => {
+          setStatus("ok", "实时同步");
+          stopFallbackPolling();
+        });
+        eventSource.addEventListener("state", (ev) => {
+          try {
+            const data = JSON.parse(ev.data);
+            renderState(data);
+            showError("");
+          } catch (_) {}
+        });
+        eventSource.addEventListener("error", () => {
+          if (authFailed) return;
+          setStatus("warn", "重连中（轮询兜底）");
+          startFallbackPolling();
+        });
+      }
+
+      copyCurrentBtn.addEventListener("click", () => {
+        if (state.current) copyToPhoneClipboard(state.current.text);
+      });
+      refreshBtn.addEventListener("click", async () => {
+        await fetchState(false);
+        showToast("已刷新");
+      });
+      sendInput.addEventListener("input", updateByteCounter);
+      sendBtn.addEventListener("click", () => sendTextToPC(sendInput.value, true));
+      clearBtn.addEventListener("click", () => {
+        sendInput.value = "";
+        updateByteCounter();
+        showError("");
+      });
+      pickFileBtn.addEventListener("click", () => fileInput.click());
+      fileInput.addEventListener("change", () => uploadSelectedFiles(fileInput.files));
+
+      fetchState(false);
+      connectSSE();
+
+      // 如果是通过手机系统「分享 → miinshare」打开，自动发送到电脑并清理 URL 中的 shared 参数
+      if (SHARED_INIT && TOKEN) {
+        sendInput.value = SHARED_INIT;
+        updateByteCounter();
+        const cleanUrl = `${window.location.pathname}?token=${encodeURIComponent(TOKEN)}`;
+        window.history.replaceState(null, "", cleanUrl);
+        sendTextToPC(SHARED_INIT, true);
+      }
+    })();
+  </script>
+</body>
+</html>

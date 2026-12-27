@@ -1,0 +1,17 @@
+__pycache__/
+*.py[cod]
+.build-venv/
+.build-work/
+.build-out/
+build/
+dist/
+*.spec
+miinshare.exe
+miinshare-*.exe
+*.apk
+TASK.md
+REPORT.md
+android/local.properties
+android/.gradle/
+android/app/build/
+android/build/

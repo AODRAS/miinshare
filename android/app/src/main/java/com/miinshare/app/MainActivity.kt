@@ -1,0 +1,851 @@
+package com.miinshare.app
+
+import android.Manifest
+import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.provider.Settings
+import android.text.InputType
+import android.text.TextUtils
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.View
+import android.widget.Button
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
+import com.google.zxing.integration.android.IntentIntegrator
+
+class MainActivity : Activity() {
+    private lateinit var statusView: TextView
+    private lateinit var urlInput: EditText
+    private lateinit var nearbyView: TextView
+    private lateinit var pcClipView: TextView
+    private lateinit var pcMetaView: TextView
+    private lateinit var copyPcBtn: Button
+    private lateinit var manualInput: EditText
+    private lateinit var floatingToggleBtn: Button
+    private lateinit var floatingStatusView: TextView
+    private lateinit var latestFileView: TextView
+    private lateinit var saveFileBtn: Button
+    private lateinit var tabTextBtn: Button
+    private lateinit var tabFileBtn: Button
+    private lateinit var recordsContainer: LinearLayout
+
+    private var activeTab: String = "text" // "text" | "files"
+    private var lastRenderedVersion: Int = -1
+    private var lastRenderedTab: String = ""
+
+    companion object {
+        private const val REQ_PICK_FILES = 202
+        private const val REPO_URL = "https://github.com/AODRAS/miinshare"
+    }
+
+    private val stateListener: () -> Unit = {
+        runOnUiThread { renderState() }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        requestNotificationPermissionIfNeeded()
+        setContentView(buildUi())
+
+        LanDiscoveryListener.start(this)
+        ConfigStore.load(this)?.let { cfg ->
+            urlInput.setText(cfg.fullUrl)
+            ClipboardSyncService.start(this)
+            refreshFromServer(cfg)
+        }
+        renderState()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        LanDiscoveryListener.start(this)
+        SyncState.addListener(stateListener)
+        renderState()
+    }
+
+    override fun onStop() {
+        SyncState.removeListener(stateListener)
+        super.onStop()
+    }
+
+    private fun requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 101)
+            }
+        }
+    }
+
+    private fun dp(v: Int): Int = TypedValue.applyDimension(
+        TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics
+    ).toInt()
+
+    private fun roundedBg(fillColor: Int, strokeColor: Int = 0, radiusDp: Int = 12): GradientDrawable {
+        return GradientDrawable().apply {
+            setColor(fillColor)
+            cornerRadius = dp(radiusDp).toFloat()
+            if (strokeColor != 0) setStroke(dp(1), strokeColor)
+        }
+    }
+
+    private fun card(): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        background = roundedBg(Color.WHITE, Color.parseColor("#E2E8F0"), 14)
+        setPadding(dp(14), dp(14), dp(14), dp(14))
+        layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+        ).apply { bottomMargin = dp(12) }
+    }
+
+    private fun primaryBtn(label: String, onClick: () -> Unit): Button = Button(this).apply {
+        text = label
+        isAllCaps = false
+        setTextColor(Color.WHITE)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+        background = roundedBg(Color.parseColor("#2563EB"), radiusDp = 10)
+        setOnClickListener { onClick() }
+    }
+
+    private fun secondaryBtn(label: String, onClick: () -> Unit): Button = Button(this).apply {
+        text = label
+        isAllCaps = false
+        setTextColor(Color.parseColor("#1E293B"))
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+        background = roundedBg(Color.parseColor("#F8FAFC"), Color.parseColor("#CBD5E1"), 10)
+        setOnClickListener { onClick() }
+    }
+
+    private fun smallBtn(label: String, primary: Boolean, onClick: () -> Unit): Button = Button(this).apply {
+        text = label
+        isAllCaps = false
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+        setPadding(dp(10), 0, dp(10), 0)
+        minHeight = 0
+        minimumHeight = 0
+        minWidth = 0
+        minimumWidth = 0
+        if (primary) {
+            setTextColor(Color.WHITE)
+            background = roundedBg(Color.parseColor("#2563EB"), radiusDp = 8)
+        } else {
+            setTextColor(Color.parseColor("#334155"))
+            background = roundedBg(Color.WHITE, Color.parseColor("#CBD5E1"), 8)
+        }
+        setOnClickListener { onClick() }
+    }
+
+    private fun buildUi(): View {
+        val scroll = ScrollView(this).apply {
+            setBackgroundColor(Color.parseColor("#F4F6F9"))
+        }
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(16), dp(14), dp(28))
+        }
+
+        // 顶部标题与状态
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { bottomMargin = dp(12) }
+        }
+        val versionName = try {
+            packageManager.getPackageInfo(packageName, 0).versionName ?: "0.5.1"
+        } catch (_: Exception) {
+            "0.5.1"
+        }
+        header.addView(TextView(this).apply {
+            text = "miinshare v$versionName"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#18202C"))
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        statusView = TextView(this).apply {
+            text = "未配对"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setPadding(dp(10), dp(4), dp(10), dp(4))
+            background = roundedBg(Color.WHITE, Color.parseColor("#E2E8F0"), 20)
+        }
+        header.addView(statusView)
+        root.addView(header)
+
+        // 可点击跳转的 GitHub 开源仓库链接
+        root.addView(TextView(this).apply {
+            text = "GitHub 开源仓库：github.com/AODRAS/miinshare"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTextColor(Color.parseColor("#2563EB"))
+            paintFlags = paintFlags or Paint.UNDERLINE_TEXT_FLAG
+            setPadding(dp(2), 0, dp(2), dp(10))
+            setOnClickListener {
+                try {
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(REPO_URL)))
+                } catch (_: Exception) {
+                    Toast.makeText(this@MainActivity, "无法打开浏览器，请手动访问 $REPO_URL", Toast.LENGTH_LONG).show()
+                }
+            }
+        })
+
+        // 卡片 1：扫码配对 & 局域网自动发现
+        val pairCard = card()
+        pairCard.addView(TextView(this).apply {
+            text = "1. 连接电脑（扫码 / 局域网自动发现）"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#18202C"))
+        })
+        nearbyView = TextView(this).apply {
+            text = "正在监听局域网内的 miinshare 电脑（已配对且电脑勾选「记住配对令牌」时会自动重连）…"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTextColor(Color.parseColor("#2563EB"))
+            setPadding(0, dp(4), 0, dp(8))
+        }
+        pairCard.addView(nearbyView)
+
+        pairCard.addView(primaryBtn("扫码连接电脑") { onStartQrScan() }.apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(44)
+            ).apply { bottomMargin = dp(8) }
+        })
+
+        urlInput = EditText(this).apply {
+            hint = "或手动粘贴电脑地址 http://192.168.x.x:8765/?token=..."
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            background = roundedBg(Color.parseColor("#F8FAFC"), Color.parseColor("#CBD5E1"), 10)
+            setPadding(dp(10), dp(9), dp(10), dp(9))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { bottomMargin = dp(8) }
+        }
+        pairCard.addView(urlInput)
+
+        val pairBtns = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        pairBtns.addView(secondaryBtn("使用输入框地址连接") { onSaveAndConnect() }.apply {
+            layoutParams = LinearLayout.LayoutParams(0, dp(40), 1.5f).apply { marginEnd = dp(8) }
+        })
+        pairBtns.addView(secondaryBtn("断开") { onDisconnect() }.apply {
+            layoutParams = LinearLayout.LayoutParams(0, dp(40), 0.7f)
+        })
+        pairCard.addView(pairBtns)
+        root.addView(pairCard)
+
+        // 卡片 1.5：悬浮窗快捷球
+        val floatCard = card()
+        floatCard.addView(TextView(this).apply {
+            text = "悬浮窗快捷球（推荐）"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#18202C"))
+        })
+        floatingStatusView = TextView(this).apply {
+            text = "开启后在任意 App 顶层显示迷你悬浮球：电脑一复制自动弹出「复制/保存」按钮，无需切回本应用。"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTextColor(Color.parseColor("#64748B"))
+            setPadding(0, dp(4), 0, dp(8))
+        }
+        floatCard.addView(floatingStatusView)
+        floatingToggleBtn = primaryBtn("开启悬浮窗快捷球") { onToggleFloating() }.apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(42)
+            )
+        }
+        floatCard.addView(floatingToggleBtn)
+        root.addView(floatCard)
+
+        // 卡片 2：电脑当前剪贴板
+        val pcCard = card()
+        pcCard.addView(TextView(this).apply {
+            text = "2. 电脑当前剪贴板"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#18202C"))
+        })
+        pcMetaView = TextView(this).apply {
+            text = "等待同步"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTextColor(Color.parseColor("#64748B"))
+            setPadding(0, dp(2), 0, dp(8))
+        }
+        pcCard.addView(pcMetaView)
+        pcClipView = TextView(this).apply {
+            text = "暂无剪贴板文本"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setTextColor(Color.parseColor("#1E293B"))
+            setTextIsSelectable(true)
+            minLines = 2
+            maxLines = 6
+            background = roundedBg(Color.parseColor("#F8FAFC"), Color.parseColor("#E2E8F0"), 10)
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { bottomMargin = dp(8) }
+        }
+        pcCard.addView(pcClipView)
+        val pcBtns = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        copyPcBtn = primaryBtn("一键复制到手机") { onCopyPcToPhone() }.apply {
+            layoutParams = LinearLayout.LayoutParams(0, dp(42), 1.5f).apply { marginEnd = dp(8) }
+        }
+        pcBtns.addView(copyPcBtn)
+        pcBtns.addView(secondaryBtn("刷新") {
+            ConfigStore.load(this)?.let { refreshFromServer(it) }
+                ?: Toast.makeText(this, "请先配对电脑", Toast.LENGTH_SHORT).show()
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(0, dp(42), 0.7f)
+        })
+        pcCard.addView(pcBtns)
+        root.addView(pcCard)
+
+        // 卡片 3：发送到电脑 & 文件互传
+        val sendCard = card()
+        sendCard.addView(TextView(this).apply {
+            text = "3. 发送文本 / 文件到电脑"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#18202C"))
+            setPadding(0, 0, 0, dp(8))
+        })
+        val quickSendBtns = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { bottomMargin = dp(8) }
+        }
+        quickSendBtns.addView(primaryBtn("发手机剪贴板") { onSendPhoneClipboard() }.apply {
+            layoutParams = LinearLayout.LayoutParams(0, dp(42), 1f).apply { marginEnd = dp(8) }
+        })
+        quickSendBtns.addView(secondaryBtn("选文件/图片上传") { onPickFilesToUpload() }.apply {
+            layoutParams = LinearLayout.LayoutParams(0, dp(42), 1f)
+        })
+        sendCard.addView(quickSendBtns)
+
+        manualInput = EditText(this).apply {
+            hint = "或在此输入文本手动发送到电脑…"
+            minLines = 2
+            maxLines = 4
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            background = roundedBg(Color.parseColor("#F8FAFC"), Color.parseColor("#CBD5E1"), 10)
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { bottomMargin = dp(8) }
+        }
+        sendCard.addView(manualInput)
+        sendCard.addView(secondaryBtn("发送输入框文本") {
+            val txt = manualInput.text?.toString() ?: ""
+            if (txt.isEmpty()) {
+                Toast.makeText(this, "请先输入文本", Toast.LENGTH_SHORT).show()
+            } else {
+                sendTextAsync(txt, clearInput = true)
+            }
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(40))
+        })
+
+        latestFileView = TextView(this).apply {
+            text = "电脑端暂无共享文件或截图"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTextColor(Color.parseColor("#475569"))
+            setPadding(0, dp(10), 0, dp(6))
+        }
+        sendCard.addView(latestFileView)
+        saveFileBtn = secondaryBtn("保存电脑最新文件 / 截图") { onSaveLatestFile() }.apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(40))
+        }
+        sendCard.addView(saveFileBtn)
+        root.addView(sendCard)
+
+        // 卡片 4：同步与互传记录（最近 100 条）
+        val histCard = card()
+        histCard.addView(TextView(this).apply {
+            text = "4. 同步与互传记录（最近 100 条 · 仅内存）"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#18202C"))
+            setPadding(0, 0, 0, dp(8))
+        })
+        val tabRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { bottomMargin = dp(8) }
+        }
+        tabTextBtn = smallBtn("剪贴板记录 (0)", true) {
+            activeTab = "text"
+            renderRecords(force = true)
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(0, dp(36), 1f).apply { marginEnd = dp(8) }
+        }
+        tabFileBtn = smallBtn("文件/截图互传 (0)", false) {
+            activeTab = "files"
+            renderRecords(force = true)
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(0, dp(36), 1f)
+        }
+        tabRow.addView(tabTextBtn)
+        tabRow.addView(tabFileBtn)
+        histCard.addView(tabRow)
+
+        recordsContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        histCard.addView(recordsContainer)
+        root.addView(histCard)
+
+        scroll.addView(root)
+        return scroll
+    }
+
+    private fun onStartQrScan() {
+        IntentIntegrator(this).apply {
+            setCaptureActivity(PortraitCaptureActivity::class.java)
+            setDesiredBarcodeFormats(IntentIntegrator.QR_CODE)
+            setPrompt("将电脑端 miinshare 二维码放入框内")
+            setBeepEnabled(false)
+            setOrientationLocked(true)
+            initiateScan()
+        }
+    }
+
+    private fun onSaveAndConnect() {
+        val cfg = ConfigStore.parsePairingUrl(urlInput.text?.toString() ?: "")
+        if (cfg == null) {
+            Toast.makeText(this, "地址格式不正确，请扫码或粘贴含 ?token=... 的完整地址", Toast.LENGTH_LONG).show()
+            return
+        }
+        applyNewPairing(cfg)
+    }
+
+    private fun applyNewPairing(cfg: ServerConfig) {
+        ConfigStore.save(this, cfg)
+        urlInput.setText(cfg.fullUrl)
+        ClipboardSyncService.start(this)
+        refreshFromServer(cfg)
+        Toast.makeText(this, "配对成功，已开启局域网实时同步", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun onDisconnect() {
+        ConfigStore.setFloatingEnabled(this, false)
+        ClipboardSyncService.stop(this)
+        ConfigStore.clear(this)
+        SyncState.updateSnapshot(null)
+        urlInput.setText("")
+        Toast.makeText(this, "已断开并清除配对信息", Toast.LENGTH_SHORT).show()
+        renderState()
+    }
+
+    private fun onToggleFloating() {
+        val currentlyEnabled = ConfigStore.isFloatingEnabled(this)
+        if (currentlyEnabled) {
+            ConfigStore.setFloatingEnabled(this, false)
+            if (ConfigStore.load(this) != null) {
+                ClipboardSyncService.syncFloating(this)
+            }
+            Toast.makeText(this, "已关闭悬浮窗", Toast.LENGTH_SHORT).show()
+            renderState()
+            return
+        }
+
+        if (!Settings.canDrawOverlays(this)) {
+            Toast.makeText(this, "请先授予「显示在其他应用上层」悬浮窗权限", Toast.LENGTH_LONG).show()
+            val intent = Intent(
+                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                Uri.parse("package:$packageName"),
+            )
+            startActivity(intent)
+            return
+        }
+
+        if (ConfigStore.load(this) == null) {
+            Toast.makeText(this, "请先配对电脑后再开启悬浮窗", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        ConfigStore.setFloatingEnabled(this, true)
+        ClipboardSyncService.syncFloating(this)
+        Toast.makeText(this, "悬浮窗已开启，可自由拖动", Toast.LENGTH_SHORT).show()
+        renderState()
+    }
+
+    private fun onSaveLatestFile() {
+        val entry = SyncState.latestSnapshot?.latestFile
+        if (entry == null) {
+            Toast.makeText(this, "暂无可保存的文件或截图", Toast.LENGTH_SHORT).show()
+            return
+        }
+        downloadFileAsync(entry)
+    }
+
+    private fun downloadFileAsync(entry: SharedFileEntry) {
+        val cfg = ConfigStore.load(this)
+        if (cfg == null) {
+            Toast.makeText(this, "请先配对电脑", Toast.LENGTH_SHORT).show()
+            return
+        }
+        Toast.makeText(this, "正在保存：${entry.name}…", Toast.LENGTH_SHORT).show()
+        val appCtx = applicationContext
+        Thread {
+            val res = MiinShareApi.downloadFileToDownloads(appCtx, cfg, entry)
+            runOnUiThread {
+                when (res) {
+                    is ApiResult.Success -> Toast.makeText(this, "已保存到 ${res.data}", Toast.LENGTH_LONG).show()
+                    is ApiResult.AuthError -> Toast.makeText(this, res.message, Toast.LENGTH_LONG).show()
+                    is ApiResult.Error -> Toast.makeText(this, res.message, Toast.LENGTH_LONG).show()
+                }
+            }
+        }.start()
+    }
+
+    private fun onPickFilesToUpload() {
+        if (ConfigStore.load(this) == null) {
+            Toast.makeText(this, "请先配对电脑", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+        }
+        startActivityForResult(intent, REQ_PICK_FILES)
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        val scanResult = IntentIntegrator.parseActivityResult(requestCode, resultCode, data)
+        if (scanResult != null) {
+            val contents = scanResult.contents
+            if (!contents.isNullOrEmpty()) {
+                val cfg = ConfigStore.parsePairingUrl(contents)
+                if (cfg != null) {
+                    applyNewPairing(cfg)
+                } else {
+                    Toast.makeText(this, "未识别到有效的 miinshare 配对二维码", Toast.LENGTH_LONG).show()
+                }
+            }
+            return
+        }
+
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQ_PICK_FILES || resultCode != RESULT_OK || data == null) return
+        val cfg = ConfigStore.load(this) ?: return
+        val uris = mutableListOf<Uri>()
+        data.clipData?.let { clip ->
+            for (i in 0 until clip.itemCount) {
+                clip.getItemAt(i).uri?.let { uris.add(it) }
+            }
+        }
+        if (uris.isEmpty()) {
+            data.data?.let { uris.add(it) }
+        }
+        if (uris.isEmpty()) return
+
+        Toast.makeText(this, "正在上传 ${uris.size} 个文件到电脑…", Toast.LENGTH_SHORT).show()
+        val appCtx = applicationContext
+        Thread {
+            var ok = 0
+            var lastErr = ""
+            for (uri in uris) {
+                when (val res = MiinShareApi.uploadFile(appCtx, cfg, uri)) {
+                    is ApiResult.Success -> ok++
+                    is ApiResult.AuthError -> {
+                        lastErr = res.message
+                        break
+                    }
+                    is ApiResult.Error -> lastErr = res.message
+                }
+            }
+            runOnUiThread {
+                val msg = if (ok > 0 && lastErr.isEmpty()) {
+                    "已发送 $ok 个文件到电脑接收目录"
+                } else if (ok > 0) {
+                    "已发送 $ok 个文件，部分失败：$lastErr"
+                } else {
+                    lastErr.ifEmpty { "上传失败" }
+                }
+                Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+            }
+        }.start()
+    }
+
+    private fun copyTextToPhone(text: String) {
+        val cm = getSystemService(ClipboardManager::class.java)
+        cm.setPrimaryClip(ClipData.newPlainText("miinshare", text))
+        Toast.makeText(this, "已复制到手机剪贴板", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun onCopyPcToPhone() {
+        val text = SyncState.latestSnapshot?.current?.text
+        if (text.isNullOrEmpty()) {
+            Toast.makeText(this, "暂无可复制的内容", Toast.LENGTH_SHORT).show()
+            return
+        }
+        copyTextToPhone(text)
+    }
+
+    private fun onSendPhoneClipboard() {
+        val cm = getSystemService(ClipboardManager::class.java)
+        val clip = cm.primaryClip
+        val text = if (clip != null && clip.itemCount > 0) {
+            clip.getItemAt(0).coerceToText(this)?.toString()
+        } else {
+            null
+        }
+        if (text.isNullOrEmpty()) {
+            Toast.makeText(this, "手机剪贴板为空或非文本", Toast.LENGTH_SHORT).show()
+            return
+        }
+        sendTextAsync(text, clearInput = false)
+    }
+
+    private fun sendTextAsync(text: String, clearInput: Boolean) {
+        val cfg = ConfigStore.load(this)
+        if (cfg == null) {
+            Toast.makeText(this, "请先配对电脑", Toast.LENGTH_SHORT).show()
+            return
+        }
+        Thread {
+            val res = MiinShareApi.sendText(cfg, text)
+            runOnUiThread {
+                when (res) {
+                    is ApiResult.Success -> {
+                        SyncState.updateSnapshot(res.data)
+                        if (clearInput) manualInput.setText("")
+                        Toast.makeText(this, "已发送到电脑剪贴板", Toast.LENGTH_SHORT).show()
+                    }
+                    is ApiResult.AuthError -> Toast.makeText(this, res.message, Toast.LENGTH_LONG).show()
+                    is ApiResult.Error -> Toast.makeText(this, res.message, Toast.LENGTH_LONG).show()
+                }
+            }
+        }.start()
+    }
+
+    private fun refreshFromServer(cfg: ServerConfig) {
+        Thread {
+            val res = MiinShareApi.fetchState(cfg)
+            runOnUiThread {
+                if (res is ApiResult.Success) {
+                    SyncState.updateSnapshot(res.data)
+                } else if (res is ApiResult.AuthError) {
+                    SyncState.updateStatus(SyncState.Status.AUTH_ERROR)
+                }
+            }
+        }.start()
+    }
+
+    private fun formatSize(bytes: Long): String {
+        if (bytes < 1024) return "$bytes B"
+        if (bytes < 1024 * 1024) return "%.1f KB".format(bytes / 1024.0)
+        return "%.2f MB".format(bytes / (1024.0 * 1024.0))
+    }
+
+    private fun renderState() {
+        val savedCfg = ConfigStore.load(this)
+        if (savedCfg != null && urlInput.text.toString() != savedCfg.fullUrl && !urlInput.hasFocus()) {
+            urlInput.setText(savedCfg.fullUrl)
+        }
+
+        val (label, color) = when (SyncState.status) {
+            SyncState.Status.CONNECTED -> "● 已连接" to Color.parseColor("#16A34A")
+            SyncState.Status.CONNECTING -> "● 连接中…" to Color.parseColor("#D97706")
+            SyncState.Status.AUTH_ERROR -> "● 令牌失效" to Color.parseColor("#DC2626")
+            SyncState.Status.STOPPED -> (if (savedCfg == null) "未配对" else "已断开") to Color.parseColor("#64748B")
+        }
+        statusView.text = label
+        statusView.setTextColor(color)
+
+        val nearby = LanDiscoveryListener.getNearbyPcs()
+        if (nearby.isEmpty()) {
+            nearbyView.text = "局域网自动发现：等待电脑端启动服务（同一 Wi-Fi 下电脑启动后将自动发现，已配对设备自动重连）"
+            nearbyView.setTextColor(Color.parseColor("#64748B"))
+        } else {
+            val savedFp = savedCfg?.let { LanDiscoveryListener.tokenFingerprint(it.token) }
+            val desc = nearby.joinToString(" | ") { pc ->
+                val matched = savedFp != null && savedFp == pc.tokenFp
+                if (matched) "${pc.name} (${pc.host}:${pc.port}) ✓已匹配自动连接" else "${pc.name} (${pc.host}:${pc.port}) · 请扫码"
+            }
+            nearbyView.text = "发现附近电脑：$desc"
+            nearbyView.setTextColor(Color.parseColor("#2563EB"))
+        }
+
+        val cur = SyncState.latestSnapshot?.current
+        if (cur != null && cur.text.isNotEmpty()) {
+            pcClipView.text = cur.text
+            val src = if (cur.source == "phone") "来自手机" else "来自电脑"
+            pcMetaView.text = "$src · ${cur.timestamp} · ${formatSize(cur.sizeBytes.toLong())}"
+            copyPcBtn.isEnabled = true
+        } else {
+            pcClipView.text = "暂无剪贴板文本"
+            pcMetaView.text = "等待同步"
+            copyPcBtn.isEnabled = false
+        }
+
+        val latestFile = SyncState.latestSnapshot?.latestFile
+        if (latestFile != null) {
+            val src = if (latestFile.source == "phone") "来自手机" else "来自电脑"
+            val tag = if (latestFile.kind == "image") "图片" else "文件"
+            latestFileView.text = "最新$tag（$src · ${latestFile.timestamp}）：${latestFile.name}（${formatSize(latestFile.sizeBytes)}）"
+            saveFileBtn.isEnabled = true
+        } else {
+            latestFileView.text = "电脑端暂无共享文件或截图"
+            saveFileBtn.isEnabled = false
+        }
+
+        val hasOverlayPerm = Settings.canDrawOverlays(this)
+        val floatingOn = ConfigStore.isFloatingEnabled(this) && hasOverlayPerm
+        if (floatingOn) {
+            floatingToggleBtn.text = "关闭悬浮窗快捷球"
+            floatingToggleBtn.background = roundedBg(Color.parseColor("#FEE2E2"), radiusDp = 10)
+            floatingToggleBtn.setTextColor(Color.parseColor("#B91C1C"))
+            floatingStatusView.text = "悬浮窗已开启：电脑复制新文本/文件时自动展开 6 秒提示「复制/保存」，可随时拖动。"
+        } else if (!hasOverlayPerm) {
+            floatingToggleBtn.text = "授权并开启悬浮窗快捷球"
+            floatingToggleBtn.background = roundedBg(Color.parseColor("#2563EB"), radiusDp = 10)
+            floatingToggleBtn.setTextColor(Color.WHITE)
+            floatingStatusView.text = "需授予一次「显示在其他应用上层」权限；开启后无需切回本 App，直接点悬浮窗复制或保存。"
+        } else {
+            floatingToggleBtn.text = "开启悬浮窗快捷球"
+            floatingToggleBtn.background = roundedBg(Color.parseColor("#2563EB"), radiusDp = 10)
+            floatingToggleBtn.setTextColor(Color.WHITE)
+            floatingStatusView.text = "已获悬浮窗权限，点击开启后即可在任意 App 顶层一键复制/保存/发送到电脑。"
+        }
+
+        renderRecords(force = false)
+    }
+
+    private fun renderRecords(force: Boolean) {
+        val snap = SyncState.latestSnapshot
+        val hist = snap?.history ?: emptyList()
+        val files = snap?.files ?: emptyList()
+        tabTextBtn.text = "剪贴板记录 (${hist.size})"
+        tabFileBtn.text = "文件/截图 (${files.size})"
+
+        if (activeTab == "text") {
+            tabTextBtn.setTextColor(Color.WHITE)
+            tabTextBtn.background = roundedBg(Color.parseColor("#2563EB"), radiusDp = 8)
+            tabFileBtn.setTextColor(Color.parseColor("#334155"))
+            tabFileBtn.background = roundedBg(Color.parseColor("#F1F5F9"), Color.parseColor("#CBD5E1"), 8)
+        } else {
+            tabFileBtn.setTextColor(Color.WHITE)
+            tabFileBtn.background = roundedBg(Color.parseColor("#2563EB"), radiusDp = 8)
+            tabTextBtn.setTextColor(Color.parseColor("#334155"))
+            tabTextBtn.background = roundedBg(Color.parseColor("#F1F5F9"), Color.parseColor("#CBD5E1"), 8)
+        }
+
+        val ver = snap?.version ?: -1
+        if (!force && ver == lastRenderedVersion && activeTab == lastRenderedTab) return
+        lastRenderedVersion = ver
+        lastRenderedTab = activeTab
+
+        recordsContainer.removeAllViews()
+        if (activeTab == "text") {
+            if (hist.isEmpty()) {
+                recordsContainer.addView(emptyHint("暂无剪贴板同步记录"))
+                return
+            }
+            for (item in hist) {
+                val box = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    background = roundedBg(Color.parseColor("#F8FAFC"), Color.parseColor("#E2E8F0"), 10)
+                    setPadding(dp(10), dp(8), dp(10), dp(8))
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                    ).apply { bottomMargin = dp(8) }
+                }
+                val src = if (item.source == "phone") "手机" else "电脑"
+                box.addView(TextView(this).apply {
+                    text = "[$src] ${item.timestamp} · ${formatSize(item.sizeBytes.toLong())}"
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                    setTextColor(Color.parseColor("#64748B"))
+                })
+                box.addView(TextView(this).apply {
+                    text = item.text
+                    maxLines = 3
+                    ellipsize = TextUtils.TruncateAt.END
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                    setTextColor(Color.parseColor("#1E293B"))
+                    setPadding(0, dp(4), 0, dp(6))
+                })
+                val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                row.addView(smallBtn("复制到手机", true) { copyTextToPhone(item.text) }.apply {
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(32))
+                        .apply { marginEnd = dp(8) }
+                })
+                row.addView(smallBtn("发到电脑", false) { sendTextAsync(item.text, clearInput = false) }.apply {
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(32))
+                })
+                box.addView(row)
+                recordsContainer.addView(box)
+            }
+        } else {
+            if (files.isEmpty()) {
+                recordsContainer.addView(emptyHint("暂无文件或截图互传记录"))
+                return
+            }
+            for (f in files) {
+                val box = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    background = roundedBg(Color.parseColor("#F8FAFC"), Color.parseColor("#E2E8F0"), 10)
+                    setPadding(dp(10), dp(8), dp(10), dp(8))
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                    ).apply { bottomMargin = dp(8) }
+                }
+                val src = if (f.source == "phone") "手机" else "电脑"
+                val kind = if (f.kind == "image") "图片" else "文件"
+                box.addView(TextView(this).apply {
+                    text = "[$src·$kind] ${f.timestamp} · ${formatSize(f.sizeBytes)}"
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                    setTextColor(Color.parseColor("#64748B"))
+                })
+                box.addView(TextView(this).apply {
+                    text = f.name
+                    maxLines = 2
+                    ellipsize = TextUtils.TruncateAt.END
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(Color.parseColor("#1E293B"))
+                    setPadding(0, dp(4), 0, dp(6))
+                })
+                box.addView(smallBtn(if (f.kind == "image") "保存图片" else "下载文件", true) {
+                    downloadFileAsync(f)
+                }.apply {
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(32))
+                })
+                recordsContainer.addView(box)
+            }
+        }
+    }
+
+    private fun emptyHint(msg: String): TextView = TextView(this).apply {
+        text = msg
+        gravity = Gravity.CENTER
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+        setTextColor(Color.parseColor("#94A3B8"))
+        setPadding(0, dp(14), 0, dp(14))
+    }
+}

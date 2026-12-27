@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">miinshare</string>
+    <string name="share_to_pc_label">发送到电脑 (miinshare)</string>
+    <string name="tile_send_label">发剪贴板到电脑</string>
+</resources>
