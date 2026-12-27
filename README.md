@@ -20,7 +20,7 @@
    - **Pause & Clear**: One-click pause when copying sensitive passwords, and one-click clear of in-memory history (up to 100 text items & 100 shared files).
    - **PWA & Web Share Target**: Add the web page to your phone's home screen and share text directly from other apps via the system Share sheet.
 2. **Android Companion App (`android/`, `miinshare-android.apk`)**
-   - **Built-in QR Scanner & Phone-Side Connection Confirmation**: Tap **Scan QR to Connect** to pair directly with your PC. When a paired PC is auto-discovered on LAN (UDP `45876`), the phone pops up a confirmation dialog showing the PC's hostname, hardware model, and LAN address so you can verify it is your own computer before connecting — and displays the connected PC name/model clearly at the top of the app.
+   - **Built-in QR Scanner, Phone-Side Confirmation & Echo Guard**: Tap **Scan QR to Connect** to pair directly with your PC. When a paired PC is auto-discovered on LAN (UDP `45876`), the phone pops up a confirmation dialog showing the PC's hostname, hardware model, and LAN address so you can verify it is your own computer before connecting — displays the connected PC name/model at the top of the app, and prevents phone-to-PC text from echoing back.
    - **Sync & Transfer History (100 Items)**: Browse the last 100 text clipboard entries and 100 file/screenshot transfers directly in the app, with one-tap copy, resend to PC, or save to phone.
    - **Floating Overlay Bubble (Optional)**: Draggable mini overlay on top of any app. When your PC copies new text, a screenshot, or a file, it auto-expands for 6 seconds with a **Copy** / **Save** button (writes straight to phone clipboard or `Downloads/miinshare/` without switching apps) and a **Send to PC** button.
    - **PC → Phone (Notification one-tap copy / save)**: Runs a lightweight SSE foreground service; new PC text, screenshots, or files trigger a notification for one-tap copy or download.
@@ -91,7 +91,7 @@ New-NetFirewallRule -DisplayName "miinshare-8765" -Direction Inbound -Protocol T
    - **暂停监听 & 清空历史**：电脑复制密码等敏感内容时一键暂停同步；随时一键清空内存记录。
    - **PWA + 系统分享（Web Share Target）**：手机浏览器可「添加到主屏幕」，并在其他 App 中通过系统「分享」发送文本到电脑。
 2. **安卓轻量伴生 App（`android/`，`miinshare-android.apk`）**
-   - **内置扫码连接 & 手机端确认连接（防误连公共电脑）**：点 **「扫码连接电脑」** 直接扫码配对；局域网自动发现已配对电脑时，由手机端弹出确认窗口展示电脑主机名、型号与局域网地址，经用户核对点击「确认连接」后才建立同步，并在 App 顶部实时展示当前连接设备。
+   - **内置扫码连接、手机端确认（防误连）与防回声**：点 **「扫码连接电脑」** 直接扫码配对；局域网自动发现已配对电脑时，由手机端弹出确认窗口展示电脑主机名、型号与局域网地址，经用户核对点击「确认连接」后才建立同步，并在 App 顶部实时展示当前连接设备；手机发到电脑的文本带双端防回声，不会再弹回手机。
    - **同步与互传记录（最近 100 条）**：App 内直接查看最近 100 条剪贴板同步记录与 100 条文件/截图互传记录，支持一键复制、重发到电脑或保存到手机。
    - **悬浮窗快捷球（可选）**：显示在其他应用上层的可拖动迷你悬浮球。电脑复制文本、截图或文件时自动展开 6 秒，直接点 **「复制」** 或 **「保存」**（自动写入手机剪贴板或 `Downloads/miinshare/`），也可点 **「发电脑」** 秒传。
    - **电脑 → 手机（通知栏一键复制/保存）**：后台实时 SSE 连接，电脑复制新文本、截图或文件即弹通知，点一下直接复制或保存，无需切换 App。
