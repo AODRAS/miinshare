@@ -1,7 +1,13 @@
 package com.miinshare.app
 
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
 import android.net.wifi.WifiManager
+import android.os.Build
+import androidx.core.app.NotificationCompat
 import org.json.JSONObject
 import java.net.DatagramPacket
 import java.net.DatagramSocket
@@ -13,28 +19,37 @@ import java.util.concurrent.atomic.AtomicBoolean
 data class DiscoveredPc(
     val host: String,
     val port: Int,
-    val name: String,
+    val hostname: String,
+    val model: String,
+    val displayName: String,
     val tokenFp: String,
     val lastSeenMs: Long,
 ) {
     val baseUrl: String
         get() = "http://$host:$port"
+
+    val identityKey: String
+        get() = "$host:$port:$tokenFp"
 }
 
 /**
  * 局域网 UDP 发现监听器（端口 45876）：
- * - 电脑端每 2 秒广播不含明文令牌的信标（仅含 host/port/name/token_fp）；
- * - 若 token_fp 与本机已保存的配对令牌指纹一致，自动更新电脑 IP/端口并触发自动连接；
- * - 同时维护附近在线电脑列表，供主界面展示。
+ * - 电脑端每 2 秒广播不含明文令牌的发现信标（含 hostname/model/display_name/host/port/token_fp）；
+ * - 发现与已保存令牌指纹匹配的电脑时，不静默直连，而是在手机端弹出确认窗（或通知引导确认），
+ *   由用户核对电脑名称/型号后主动允许连接，防止误连公共电脑。
  */
 object LanDiscoveryListener {
     private const val UDP_PORT = 45876
     private const val STALE_MS = 10_000L
+    private const val CHANNEL_DISCOVERY = "miinshare_discovery_confirm"
+    private const val NOTIF_ID_DISCOVERY = 1004
 
     private val running = AtomicBoolean(false)
     private var thread: Thread? = null
     private var socket: DatagramSocket? = null
     private val discovered = ConcurrentHashMap<String, DiscoveredPc>()
+    private val dismissedKeys = ConcurrentHashMap.newKeySet<String>()
+    private val notifiedKeys = ConcurrentHashMap.newKeySet<String>()
 
     fun tokenFingerprint(token: String): String {
         val digest = MessageDigest.getInstance("SHA-256").digest(token.toByteArray(Charsets.UTF_8))
@@ -54,6 +69,34 @@ object LanDiscoveryListener {
             }
         }
         return list.sortedByDescending { it.lastSeenMs }
+    }
+
+    /** 用户在手机确认弹窗点击「确认连接」后真正建立同步连接。 */
+    fun confirmConnect(context: Context, pc: DiscoveredPc) {
+        val saved = ConfigStore.load(context) ?: return
+        dismissedKeys.remove(pc.identityKey)
+        notifiedKeys.remove(pc.identityKey)
+        SyncState.setPendingConfirmation(null)
+        cancelDiscoveryNotification(context)
+
+        val updated = saved.copy(baseUrl = pc.baseUrl)
+        ConfigStore.save(context, updated)
+        ClipboardSyncService.start(context)
+    }
+
+    /** 用户点击「暂不连接」后本次会话内不再重复弹窗，仍可在附近列表手动触发。 */
+    fun dismissConfirmation(context: Context, pc: DiscoveredPc) {
+        dismissedKeys.add(pc.identityKey)
+        notifiedKeys.remove(pc.identityKey)
+        if (SyncState.pendingConfirmation?.identityKey == pc.identityKey) {
+            SyncState.setPendingConfirmation(null)
+        }
+        cancelDiscoveryNotification(context)
+    }
+
+    fun requestManualConfirmation(pc: DiscoveredPc) {
+        dismissedKeys.remove(pc.identityKey)
+        SyncState.setPendingConfirmation(pc)
     }
 
     fun start(context: Context) {
@@ -127,36 +170,81 @@ object LanDiscoveryListener {
         if (obj.optString("app") != "miinshare") return
         val host = obj.optString("host").trim()
         val port = obj.optInt("port", 0)
-        val name = obj.optString("name", host).trim()
+        val hostname = obj.optString("hostname", obj.optString("name", host)).trim().ifEmpty { host }
+        val model = obj.optString("model", "").trim()
+        val displayName = obj.optString("display_name", "").trim().ifEmpty {
+            if (model.isNotEmpty()) "$hostname ($model)" else hostname
+        }
         val tokenFp = obj.optString("token_fp", "").trim()
         if (host.isEmpty() || port <= 0) return
 
         val pc = DiscoveredPc(
             host = host,
             port = port,
-            name = name,
+            hostname = hostname,
+            model = model,
+            displayName = displayName,
             tokenFp = tokenFp,
             lastSeenMs = System.currentTimeMillis(),
         )
         val key = "$host:$port"
-        val isNew = !discovered.containsKey(key)
+        val prev = discovered[key]
+        val changed = prev == null || prev.displayName != pc.displayName || prev.tokenFp != pc.tokenFp
         discovered[key] = pc
 
-        // 若本机已保存配对令牌且指纹匹配，自动更新最新 IP/端口并自动拉起连接！
         val saved = ConfigStore.load(context)
         if (saved != null && tokenFp.isNotEmpty() && tokenFingerprint(saved.token) == tokenFp) {
-            val newBaseUrl = pc.baseUrl
-            val endpointChanged = saved.baseUrl != newBaseUrl
-            if (endpointChanged) {
-                ConfigStore.save(context, saved.copy(baseUrl = newBaseUrl))
-            }
-            if (endpointChanged || SyncState.status != SyncState.Status.CONNECTED) {
-                ClipboardSyncService.start(context)
+            val alreadyConnectedToThis = SyncState.status == SyncState.Status.CONNECTED &&
+                SyncState.connectedEndpoint == pc.baseUrl
+            if (!alreadyConnectedToThis && !dismissedKeys.contains(pc.identityKey)) {
+                val curPending = SyncState.pendingConfirmation
+                if (curPending?.identityKey != pc.identityKey) {
+                    SyncState.setPendingConfirmation(pc)
+                }
+                if (!SyncState.isMainActivityForeground && notifiedKeys.add(pc.identityKey)) {
+                    showDiscoveryConfirmNotification(context, pc)
+                }
             }
         }
 
-        if (isNew) {
+        if (changed) {
             SyncState.notifyDiscoveryChanged()
+        }
+    }
+
+    private fun showDiscoveryConfirmNotification(context: Context, pc: DiscoveredPc) {
+        val nm = context.getSystemService(NotificationManager::class.java)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val ch = NotificationChannel(
+                CHANNEL_DISCOVERY,
+                "局域网设备连接确认",
+                NotificationManager.IMPORTANCE_HIGH,
+            ).apply {
+                description = "发现局域网内已配对电脑时提示您确认连接"
+            }
+            nm.createNotificationChannel(ch)
+        }
+        val openIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+        }
+        val pi = PendingIntent.getActivity(
+            context, 30, openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val notif = NotificationCompat.Builder(context, CHANNEL_DISCOVERY)
+            .setSmallIcon(R.drawable.ic_tile_clipboard)
+            .setContentTitle("发现电脑：${pc.displayName}")
+            .setContentText("地址 ${pc.host}:${pc.port}，点击核对设备并确认连接")
+            .setAutoCancel(true)
+            .setContentIntent(pi)
+            .build()
+        nm.notify(NOTIF_ID_DISCOVERY, notif)
+    }
+
+    private fun cancelDiscoveryNotification(context: Context) {
+        try {
+            context.getSystemService(NotificationManager::class.java).cancel(NOTIF_ID_DISCOVERY)
+        } catch (_: Exception) {
         }
     }
 }

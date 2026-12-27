@@ -33,7 +33,7 @@ from clipboard_win import (
 )
 from qrcode_ansi import render_qr_terminal
 
-APP_VERSION = "0.5.2"
+APP_VERSION = "0.6.0"
 REPO_URL = "https://github.com/AODRAS/miinshare"
 DEFAULT_PORT = 8765
 DEFAULT_MAX_BYTES = 1024 * 1024  # 1 MB 文本上限
@@ -204,18 +204,71 @@ def detect_lan_ips() -> list[str]:
     return unique_private
 
 
+def _clean_hw_str(val: str) -> str:
+    s = (val or "").strip()
+    low = s.lower()
+    if not s or low in {
+        "system manufacturer",
+        "system product name",
+        "to be filled by o.e.m.",
+        "default string",
+        "none",
+        "n/a",
+        "unknown",
+    }:
+        return ""
+    return s
+
+
+def get_pc_info() -> dict[str, str]:
+    """读取本机 Windows 主机名与硬件型号（纯标准库，零子进程开销）。"""
+    hostname = (socket.gethostname() or "Windows-PC").strip()
+    model = ""
+    try:
+        import winreg  # type: ignore[import-not-found]
+
+        with winreg.OpenKey(
+            winreg.HKEY_LOCAL_MACHINE,
+            r"HARDWARE\DESCRIPTION\System\BIOS",
+        ) as key:
+            manu = ""
+            prod = ""
+            try:
+                manu = _clean_hw_str(str(winreg.QueryValueEx(key, "SystemManufacturer")[0]))
+            except OSError:
+                pass
+            try:
+                prod = _clean_hw_str(str(winreg.QueryValueEx(key, "SystemProductName")[0]))
+            except OSError:
+                pass
+            if manu and prod:
+                model = prod if prod.lower().startswith(manu.lower()) else f"{manu} {prod}"
+            else:
+                model = prod or manu
+    except Exception:
+        pass
+    display_name = f"{hostname} ({model})" if model else hostname
+    return {
+        "hostname": hostname,
+        "model": model,
+        "display_name": display_name,
+    }
+
+
 class ClipboardStore:
-    """内存剪贴板状态、历史记录（最多 50 条）、共享文件/截图索引（最多 30 条）与 SSE 广播器。"""
+    """内存剪贴板状态、历史记录（最多 100 条）、共享文件/截图索引（最多 100 条）与 SSE 广播器。"""
 
     def __init__(
         self,
         max_bytes: int,
         max_file_bytes: int = DEFAULT_MAX_FILE_BYTES,
         download_dir: Path | None = None,
+        pc_info: dict[str, str] | None = None,
     ) -> None:
         self.max_bytes = max_bytes
         self.max_file_bytes = max_file_bytes
         self.download_dir = download_dir or get_default_download_dir()
+        self.pc_info = pc_info or get_pc_info()
 
         self._lock = threading.Lock()
         self._version = 0
@@ -229,6 +282,8 @@ class ClipboardStore:
         self._paused = False
         self._last_image_hash: str | None = None
         self._last_files_sig: tuple[tuple[str, int, int], ...] | None = None
+        self._last_phone_text: str | None = None
+        self._ignore_clip_seq: int | None = None
         self._on_phone_file_cb: Callable[[dict[str, Any]], None] | None = None
 
     def set_on_phone_file_callback(self, cb: Callable[[dict[str, Any]], None] | None) -> None:
@@ -256,6 +311,8 @@ class ClipboardStore:
             self._file_refs.clear()
             self._last_image_hash = None
             self._last_files_sig = None
+            self._last_phone_text = None
+            self._ignore_clip_seq = None
             self._version += 1
             snapshot = self._build_snapshot_locked()
             self._broadcast_locked("state", snapshot)
@@ -284,6 +341,7 @@ class ClipboardStore:
             "max_bytes": self.max_bytes,
             "max_file_bytes": self.max_file_bytes,
             "paused": self._paused,
+            "pc_info": self.pc_info,
             "current": self._current,
             "history": list(self._history),
             "files": files_list,
@@ -319,6 +377,10 @@ class ClipboardStore:
         for q in dead:
             self._subscribers.discard(q)
 
+    def should_ignore_clip_seq(self, seq: int) -> bool:
+        with self._lock:
+            return self._ignore_clip_seq is not None and seq == self._ignore_clip_seq
+
     def update_from_pc(self, text: str) -> bool:
         """电脑端轮询发现剪贴板文本变化时调用。"""
         norm = normalize_newlines(text)
@@ -332,8 +394,12 @@ class ClipboardStore:
 
         with self._lock:
             self._oversize_pc_notified = False
+            # 防回声：手机刚发送到电脑的同一条文本绝不再作为 pc 来源推回手机
+            if self._last_phone_text is not None and norm == self._last_phone_text:
+                return False
             if self._current is not None and self._current["text"] == norm:
                 return False
+            self._last_phone_text = None
             entry = {
                 "id": self._next_id,
                 "text": norm,
@@ -351,16 +417,22 @@ class ClipboardStore:
         return True
 
     def update_from_phone(self, text: str) -> dict[str, Any]:
-        """手机端提交文本时写入电脑剪贴板并记录到内存历史。"""
+        """手机端提交文本时写入电脑剪贴板并记录到内存历史（防回声）。"""
         norm = normalize_newlines(text)
         size_bytes = len(norm.encode("utf-8"))
         if size_bytes > self.max_bytes:
             raise ValueError(f"文本超过上限（当前 {size_bytes} 字节，上限 {self.max_bytes} 字节）")
 
+        # 先标记 _last_phone_text，防止写入剪贴板瞬间被轮询线程抢先读成 source=pc
+        with self._lock:
+            self._last_phone_text = norm
+
         set_clipboard_text(norm)
+        written_seq = get_clipboard_sequence_number()
 
         with self._lock:
             self._oversize_pc_notified = False
+            self._ignore_clip_seq = written_seq
             if self._current is not None and self._current["text"] == norm:
                 return self._build_snapshot_locked()
             entry = {
@@ -926,8 +998,8 @@ def _discovery_broadcast_loop(
     actual_port: int,
     stop_event: threading.Event,
 ) -> None:
-    """每 2 秒向局域网广播不含明文令牌的发现信标，供已配对手机 App 自动发现并重连。"""
-    host_name = socket.gethostname() or "Windows-PC"
+    """每 2 秒向局域网广播不含明文令牌的发现信标，供手机端核对电脑名称/型号后确认连接。"""
+    pc_info = server.store.pc_info
     targets = _get_broadcast_targets(bind_host)
     sock: socket.socket | None = None
     try:
@@ -941,10 +1013,13 @@ def _discovery_broadcast_loop(
             beacon = json.dumps(
                 {
                     "app": "miinshare",
-                    "v": 1,
+                    "v": 2,
                     "host": bind_host,
                     "port": actual_port,
-                    "name": host_name,
+                    "name": pc_info["hostname"],
+                    "hostname": pc_info["hostname"],
+                    "model": pc_info["model"],
+                    "display_name": pc_info["display_name"],
                     "token_fp": token_fingerprint(server.token),
                 },
                 ensure_ascii=False,
@@ -976,6 +1051,9 @@ def _clipboard_poll_loop(
             seq = get_clipboard_sequence_number()
             if seq != last_seq:
                 last_seq = seq
+                if store.should_ignore_clip_seq(seq):
+                    stop_event.wait(interval)
+                    continue
                 try:
                     _ingest_pc_clipboard(store)
                 except ClipboardError as exc:
@@ -1184,6 +1262,7 @@ def main(argv: list[str] | None = None) -> int:
 
     print("=" * 56, flush=True)
     print(f"miinshare v{APP_VERSION} 局域网剪贴板与文件快传已启动", flush=True)
+    print(f"本机设备：{server.store.pc_info['display_name']}", flush=True)
     print(f"访问地址：{url}", flush=True)
     print(
         f"监听地址：{bind_host}:{actual_port} | 文本上限：{args.max_bytes} 字节 | 单文件上限：{args.max_file_bytes // (1024 * 1024)} MB",

@@ -2,6 +2,7 @@ package com.miinshare.app
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
@@ -29,8 +30,9 @@ import com.google.zxing.integration.android.IntentIntegrator
 
 class MainActivity : Activity() {
     private lateinit var statusView: TextView
+    private lateinit var connectedDeviceView: TextView
     private lateinit var urlInput: EditText
-    private lateinit var nearbyView: TextView
+    private lateinit var nearbyContainer: LinearLayout
     private lateinit var pcClipView: TextView
     private lateinit var pcMetaView: TextView
     private lateinit var copyPcBtn: Button
@@ -46,6 +48,8 @@ class MainActivity : Activity() {
     private var activeTab: String = "text" // "text" | "files"
     private var lastRenderedVersion: Int = -1
     private var lastRenderedTab: String = ""
+    private var confirmDialog: AlertDialog? = null
+    private var shownConfirmKey: String? = null
 
     companion object {
         private const val REQ_PICK_FILES = 202
@@ -64,22 +68,33 @@ class MainActivity : Activity() {
         LanDiscoveryListener.start(this)
         ConfigStore.load(this)?.let { cfg ->
             urlInput.setText(cfg.fullUrl)
-            ClipboardSyncService.start(this)
-            refreshFromServer(cfg)
+            // 已在运行的同步服务直接同步展示；未运行时等待局域网发现弹窗确认或用户手动点击连接，防止误连公共电脑
+            if (SyncState.status == SyncState.Status.CONNECTED) {
+                refreshFromServer(cfg)
+            }
         }
         renderState()
     }
 
     override fun onStart() {
         super.onStart()
+        SyncState.isMainActivityForeground = true
         LanDiscoveryListener.start(this)
         SyncState.addListener(stateListener)
         renderState()
+        maybeShowConfirmationDialog()
     }
 
     override fun onStop() {
+        SyncState.isMainActivityForeground = false
         SyncState.removeListener(stateListener)
         super.onStop()
+    }
+
+    override fun onDestroy() {
+        confirmDialog?.dismiss()
+        confirmDialog = null
+        super.onDestroy()
     }
 
     private fun requestNotificationPermissionIfNeeded() {
@@ -188,6 +203,21 @@ class MainActivity : Activity() {
         header.addView(statusView)
         root.addView(header)
 
+        // 当前连接设备信息条（显式展示电脑主机名与型号，便于核对）
+        connectedDeviceView = TextView(this).apply {
+            text = "当前连接设备：未连接"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#475569"))
+            background = roundedBg(Color.parseColor("#FFFFFF"), Color.parseColor("#CBD5E1"), 10)
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { bottomMargin = dp(8) }
+        }
+        root.addView(connectedDeviceView)
+
         // 可点击跳转的 GitHub 开源仓库链接
         root.addView(TextView(this).apply {
             text = "GitHub 开源仓库：github.com/AODRAS/miinshare"
@@ -204,21 +234,23 @@ class MainActivity : Activity() {
             }
         })
 
-        // 卡片 1：扫码配对 & 局域网自动发现
+        // 卡片 1：扫码配对 & 局域网自动发现（手机端确认连接）
         val pairCard = card()
         pairCard.addView(TextView(this).apply {
-            text = "1. 连接电脑（扫码 / 局域网自动发现）"
+            text = "1. 连接电脑（扫码 / 自动发现并确认）"
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.parseColor("#18202C"))
+            setPadding(0, 0, 0, dp(6))
         })
-        nearbyView = TextView(this).apply {
-            text = "正在监听局域网内的 miinshare 电脑（已配对且电脑勾选「记住配对令牌」时会自动重连）…"
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            setTextColor(Color.parseColor("#2563EB"))
-            setPadding(0, dp(4), 0, dp(8))
+        nearbyContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { bottomMargin = dp(8) }
         }
-        pairCard.addView(nearbyView)
+        pairCard.addView(nearbyContainer)
 
         pairCard.addView(primaryBtn("扫码连接电脑") { onStartQrScan() }.apply {
             layoutParams = LinearLayout.LayoutParams(
@@ -671,24 +703,31 @@ class MainActivity : Activity() {
             SyncState.Status.CONNECTED -> "● 已连接" to Color.parseColor("#16A34A")
             SyncState.Status.CONNECTING -> "● 连接中…" to Color.parseColor("#D97706")
             SyncState.Status.AUTH_ERROR -> "● 令牌失效" to Color.parseColor("#DC2626")
-            SyncState.Status.STOPPED -> (if (savedCfg == null) "未配对" else "已断开") to Color.parseColor("#64748B")
+            SyncState.Status.STOPPED -> (if (savedCfg == null) "未配对" else "待确认连接") to Color.parseColor("#64748B")
         }
         statusView.text = label
         statusView.setTextColor(color)
 
-        val nearby = LanDiscoveryListener.getNearbyPcs()
-        if (nearby.isEmpty()) {
-            nearbyView.text = "局域网自动发现：等待电脑端启动服务（同一 Wi-Fi 下电脑启动后将自动发现，已配对设备自动重连）"
-            nearbyView.setTextColor(Color.parseColor("#64748B"))
+        val pcInfo = SyncState.latestSnapshot?.pcInfo
+        if (SyncState.status == SyncState.Status.CONNECTED) {
+            val devLabel = pcInfo?.displayName?.takeIf { it.isNotEmpty() } ?: "已配对电脑"
+            val ep = SyncState.connectedEndpoint.removePrefix("http://").removePrefix("https://")
+            connectedDeviceView.text = "当前连接设备：$devLabel" + if (ep.isNotEmpty()) "  ($ep)" else ""
+            connectedDeviceView.setTextColor(Color.parseColor("#166534"))
+            connectedDeviceView.background = roundedBg(Color.parseColor("#DCFCE7"), Color.parseColor("#86EFAC"), 10)
+        } else if (SyncState.status == SyncState.Status.CONNECTING) {
+            val ep = SyncState.connectedEndpoint.removePrefix("http://").removePrefix("https://")
+            connectedDeviceView.text = "正在连接设备：${pcInfo?.displayName ?: ep.ifEmpty { "电脑" }}…"
+            connectedDeviceView.setTextColor(Color.parseColor("#92400E"))
+            connectedDeviceView.background = roundedBg(Color.parseColor("#FEF3C7"), Color.parseColor("#FCD34D"), 10)
         } else {
-            val savedFp = savedCfg?.let { LanDiscoveryListener.tokenFingerprint(it.token) }
-            val desc = nearby.joinToString(" | ") { pc ->
-                val matched = savedFp != null && savedFp == pc.tokenFp
-                if (matched) "${pc.name} (${pc.host}:${pc.port}) ✓已匹配自动连接" else "${pc.name} (${pc.host}:${pc.port}) · 请扫码"
-            }
-            nearbyView.text = "发现附近电脑：$desc"
-            nearbyView.setTextColor(Color.parseColor("#2563EB"))
+            connectedDeviceView.text = "当前连接设备：未连接（发现电脑后将由本机弹窗确认）"
+            connectedDeviceView.setTextColor(Color.parseColor("#475569"))
+            connectedDeviceView.background = roundedBg(Color.WHITE, Color.parseColor("#CBD5E1"), 10)
         }
+
+        renderNearbyPcs(savedCfg)
+        maybeShowConfirmationDialog()
 
         val cur = SyncState.latestSnapshot?.current
         if (cur != null && cur.text.isNotEmpty()) {
@@ -839,6 +878,102 @@ class MainActivity : Activity() {
                 recordsContainer.addView(box)
             }
         }
+    }
+
+    private fun renderNearbyPcs(savedCfg: ServerConfig?) {
+        nearbyContainer.removeAllViews()
+        val nearby = LanDiscoveryListener.getNearbyPcs()
+        if (nearby.isEmpty()) {
+            nearbyContainer.addView(TextView(this).apply {
+                text = "局域网自动发现：等待电脑端启动服务（发现后将在此显示电脑名称/型号，并由手机确认连接）"
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                setTextColor(Color.parseColor("#64748B"))
+            })
+            return
+        }
+        val savedFp = savedCfg?.let { LanDiscoveryListener.tokenFingerprint(it.token) }
+        for (pc in nearby) {
+            val matched = savedFp != null && savedFp == pc.tokenFp
+            val isCurrent = SyncState.status == SyncState.Status.CONNECTED && SyncState.connectedEndpoint == pc.baseUrl
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = roundedBg(Color.parseColor("#F8FAFC"), Color.parseColor("#CBD5E1"), 10)
+                setPadding(dp(10), dp(8), dp(10), dp(8))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply { bottomMargin = dp(6) }
+            }
+            val infoCol = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            infoCol.addView(TextView(this).apply {
+                text = pc.displayName
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor("#18202C"))
+            })
+            infoCol.addView(TextView(this).apply {
+                val tag = when {
+                    isCurrent -> "已连接"
+                    matched -> "已配对 · 待确认"
+                    else -> "新设备 · 需扫码配对"
+                }
+                text = "${pc.host}:${pc.port} · $tag"
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                setTextColor(if (isCurrent) Color.parseColor("#16A34A") else Color.parseColor("#64748B"))
+            })
+            row.addView(infoCol)
+            if (!isCurrent) {
+                val btnLabel = if (matched) "确认连接" else "扫码"
+                row.addView(smallBtn(btnLabel, matched) {
+                    if (matched) {
+                        LanDiscoveryListener.requestManualConfirmation(pc)
+                        maybeShowConfirmationDialog()
+                    } else {
+                        onStartQrScan()
+                    }
+                }.apply {
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(32))
+                })
+            }
+            nearbyContainer.addView(row)
+        }
+    }
+
+    private fun maybeShowConfirmationDialog() {
+        if (!SyncState.isMainActivityForeground || isFinishing) return
+        val pc = SyncState.pendingConfirmation ?: return
+        if (confirmDialog?.isShowing == true && shownConfirmKey == pc.identityKey) return
+
+        confirmDialog?.dismiss()
+        shownConfirmKey = pc.identityKey
+
+        val modelLine = if (pc.model.isNotEmpty()) "\n设备型号：${pc.model}" else ""
+        val msg = "电脑名称：${pc.hostname}$modelLine\n" +
+            "局域网地址：${pc.host}:${pc.port}\n\n" +
+            "安全提示：请核对电脑端窗口显示的「本机设备」名称，确认是您本人的电脑后再允许连接，防止误连公共电脑。"
+
+        confirmDialog = AlertDialog.Builder(this)
+            .setTitle("发现已配对电脑，是否连接？")
+            .setMessage(msg)
+            .setCancelable(false)
+            .setPositiveButton("确认连接") { dialog, _ ->
+                dialog.dismiss()
+                shownConfirmKey = null
+                LanDiscoveryListener.confirmConnect(this, pc)
+                ConfigStore.load(this)?.let { refreshFromServer(it) }
+                Toast.makeText(this, "已确认连接：${pc.displayName}", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("暂不连接") { dialog, _ ->
+                dialog.dismiss()
+                shownConfirmKey = null
+                LanDiscoveryListener.dismissConfirmation(this, pc)
+                Toast.makeText(this, "已暂不连接，可随时在附近设备列表手动连接", Toast.LENGTH_SHORT).show()
+            }
+            .show()
     }
 
     private fun emptyHint(msg: String): TextView = TextView(this).apply {

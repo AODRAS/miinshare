@@ -134,6 +134,26 @@ def main(argv: list[str] | None = None) -> int:
     )
     run_badge.pack(side="right")
 
+    pc_info = server.store.pc_info
+    pc_badge = tk.Frame(left_col, bg="#eff6ff", bd=1, relief="solid", padx=8, pady=5)
+    pc_badge.pack(fill="x", pady=(0, 8))
+    tk.Label(
+        pc_badge,
+        text=f"本机设备：{pc_info['display_name']}",
+        font=("Microsoft YaHei UI", 9, "bold"),
+        bg="#eff6ff",
+        fg="#1e3a8a",
+        anchor="w",
+    ).pack(fill="x")
+    tk.Label(
+        pc_badge,
+        text="手机端弹出连接确认时，请核对此设备名称后再允许连接",
+        font=("Microsoft YaHei UI", 8),
+        bg="#eff6ff",
+        fg="#475569",
+        anchor="w",
+    ).pack(fill="x")
+
     qr_card = tk.Frame(left_col, bg="#ffffff", bd=1, relief="solid", padx=8, pady=8)
     qr_card.pack(pady=(0, 8))
     qr_canvas = tk.Canvas(qr_card, bg="#ffffff", highlightthickness=0)

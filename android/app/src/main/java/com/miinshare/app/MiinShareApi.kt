@@ -34,11 +34,18 @@ data class SharedFileEntry(
     val timestamp: String,
 )
 
+data class PcInfo(
+    val hostname: String,
+    val model: String,
+    val displayName: String,
+)
+
 data class ClipboardSnapshot(
     val version: Int,
     val maxBytes: Int,
     val maxFileBytes: Long,
     val paused: Boolean,
+    val pcInfo: PcInfo?,
     val current: ClipboardEntry?,
     val history: List<ClipboardEntry>,
     val files: List<SharedFileEntry>,
@@ -86,11 +93,21 @@ object MiinShareApi {
         }
         val latestFileObj = obj.optJSONObject("latest_file")
         val latestFile = latestFileObj?.let { parseFileEntry(it) } ?: files.firstOrNull()
+        val pcObj = obj.optJSONObject("pc_info")
+        val pcInfo = if (pcObj != null) {
+            val hn = pcObj.optString("hostname", "")
+            val md = pcObj.optString("model", "")
+            val dn = pcObj.optString("display_name", hn)
+            if (dn.isNotEmpty()) PcInfo(hn, md, dn) else null
+        } else {
+            null
+        }
         return ClipboardSnapshot(
             version = obj.optInt("version", 0),
             maxBytes = obj.optInt("max_bytes", 1048576),
             maxFileBytes = obj.optLong("max_file_bytes", 209715200L),
             paused = obj.optBoolean("paused", false),
+            pcInfo = pcInfo,
             current = entry,
             history = history,
             files = files,
@@ -135,6 +152,7 @@ object MiinShareApi {
     fun sendText(config: ServerConfig, text: String): ApiResult<ClipboardSnapshot> {
         var conn: HttpURLConnection? = null
         return try {
+            SyncState.lastSentByPhoneText = text.replace("\r\n", "\n").replace("\r", "\n")
             val payload = JSONObject().put("text", text).toString().toByteArray(Charsets.UTF_8)
             conn = (URL("${config.baseUrl}/api/clipboard").openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"

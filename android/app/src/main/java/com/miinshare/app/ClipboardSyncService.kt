@@ -122,11 +122,14 @@ class ClipboardSyncService : Service() {
                     shouldContinue = { running.get() },
                     onConnected = {
                         retryMs = 1500L
-                        SyncState.updateStatus(SyncState.Status.CONNECTED)
+                        SyncState.updateStatus(SyncState.Status.CONNECTED, cfg.baseUrl)
                         updateStatusNotification("已连接电脑 · 电脑复制后将推送到通知栏")
                     },
                     onSnapshot = { snapshot ->
                         SyncState.updateSnapshot(snapshot)
+                        snapshot.pcInfo?.let { info ->
+                            updateStatusNotification("已连接 ${info.displayName} · 实时同步中")
+                        }
                         floatingOverlay?.refreshPreview()
                         val isFirst = !firstSnapshotSeen
                         firstSnapshotSeen = true
@@ -134,7 +137,8 @@ class ClipboardSyncService : Service() {
                         val cur = snapshot.current
                         if (cur != null && cur.text.isNotEmpty() && cur.id != lastNotifiedTextId) {
                             lastNotifiedTextId = cur.id
-                            if (!isFirst && cur.source == "pc") {
+                            val isEchoFromPhone = cur.source != "pc" || cur.text == SyncState.lastSentByPhoneText
+                            if (!isFirst && !isEchoFromPhone) {
                                 showClipboardNotification(cur)
                                 floatingOverlay?.onNewPcClipboard()
                             }

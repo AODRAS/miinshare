@@ -323,7 +323,7 @@
     <header>
       <div class="brand">
         <h1>miinshare</h1>
-        <span>v0.5.2 · 局域网剪贴板</span>
+        <span id="pcNameSubtitle">v0.6.0 · 局域网剪贴板</span>
       </div>
       <div class="status-pill" id="statusPill">
         <span class="dot" id="statusDot"></span>
@@ -430,6 +430,7 @@
 
       const statusDot = document.getElementById("statusDot");
       const statusText = document.getElementById("statusText");
+      const pcNameSubtitle = document.getElementById("pcNameSubtitle");
       const errorBanner = document.getElementById("errorBanner");
       const currentMeta = document.getElementById("currentMeta");
       const currentBox = document.getElementById("currentBox");
@@ -543,6 +544,9 @@
 
       function renderState(next) {
         state = next;
+        if (state.pc_info && state.pc_info.display_name) {
+          pcNameSubtitle.textContent = `v0.6.0 · ${state.pc_info.display_name}`;
+        }
         limitMeta.textContent = `上限 ${formatBytes(state.max_bytes)}`;
         if (state.max_file_bytes) {
           fileLimitMeta.textContent = `单文件上限 ${formatBytes(state.max_file_bytes)}`;
