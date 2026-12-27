@@ -33,7 +33,7 @@ from clipboard_win import (
 )
 from qrcode_ansi import render_qr_terminal
 
-APP_VERSION = "0.6.0"
+APP_VERSION = "0.6.1"
 REPO_URL = "https://github.com/AODRAS/miinshare"
 DEFAULT_PORT = 8765
 DEFAULT_MAX_BYTES = 1024 * 1024  # 1 MB 文本上限

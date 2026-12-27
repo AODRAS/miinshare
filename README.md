@@ -7,36 +7,50 @@
 <a id="english"></a>
 ## English
 
-**miinshare** is a lightweight, zero-cloud, LAN-only **clipboard (text, screenshot, file) sync & two-way file transfer** toolkit between your Windows PC and Android phone — featuring a **zero-dependency Windows tray app / web UI** and an optional **lightweight Android companion app** with QR scan, LAN auto-discovery, and a floating overlay bubble (no Root, no ADB).
+**miinshare** is a lightweight, zero-cloud, LAN-only **clipboard (text, screenshot, file) sync & two-way file transfer** toolkit between your Windows PC and Android phone — featuring a **zero-dependency Windows tray app / web UI** and an optional **lightweight Android companion app** with QR scan, phone-confirmed LAN discovery, and a draggable floating overlay bubble (no Root, no ADB).
 
-### What's Included
-1. **Windows PC Server & Tray App (`miinshare.exe` / Python 3 stdlib)**
+### Features
+1. **Windows PC Server & Tray App (`miinshare-v*.exe` / Python 3 stdlib)**
    - **Text, Screenshot & File Clipboard Sync**: Copy text, take a screenshot (`Win+Shift+S` — encoded to lossless PNG using stdlib `zlib`), or `Ctrl+C` files in Windows Explorer (`CF_HDROP`) to push instantly to your phone.
-   - **Two-Way File Transfer**: Pick files on PC to share with your phone (streamed on download, zero RAM bloat), or upload files/photos from your phone to `~/Downloads/miinshare` (auto-renaming & path-traversal safe, default 200 MB/file limit).
-   - **System tray resident**: Closing the QR window minimizes to the Windows notification area; click the tray icon to reopen or right-click to send files, open the download folder, pause monitoring, copy URL, clear history, or exit.
-   - **Optional Remember Pairing Token**: Defaults to a fresh random one-time token per launch (`403` on invalid/missing token). Check **Remember pairing token** to keep the same token across restarts (for PWA / Android companion reconnection) — clipboard content is **never** written to disk.
-   - **LAN Auto-Discovery Broadcast & Device Identity**: Broadcasts a token-free UDP discovery beacon on port `45876` (containing host/port, PC hostname & hardware model, and a short SHA-256 token fingerprint — never the plaintext token) and displays the PC name/model on the desktop window for visual verification.
+   - **Two-Way File Transfer**: Pick files on PC to share with your phone (64 KB streaming download, zero RAM bloat), or upload files/photos from your phone to `~/Downloads/miinshare` (auto-renaming & path-traversal safe, default 200 MB/file limit).
+   - **System Tray Resident**: Closing the QR window minimizes to the Windows notification area; click the tray icon to reopen or right-click to send files, open the download folder, pause monitoring, copy URL, clear history, or exit.
+   - **LAN Auto-Discovery & Device Identity**: Broadcasts a token-free UDP discovery beacon on port `45876` (containing host/port, PC hostname & hardware model, and a short SHA-256 token fingerprint — never the plaintext token) and displays the PC name/model on the desktop window for visual verification.
+   - **Optional Remember Pairing Token**: Defaults to a fresh random one-time token per launch (`403` on invalid/missing token). Check **Remember pairing token** to keep the same token across restarts — clipboard content is **never** written to disk.
    - **Live Sync History Panel (100 Items)**: Desktop window includes a live 100-item history panel for both text clipboard sync and file/screenshot transfers (in-memory only, cleared on exit).
-   - **Pause & Clear**: One-click pause when copying sensitive passwords, and one-click clear of in-memory history (up to 100 text items & 100 shared files).
    - **PWA & Web Share Target**: Add the web page to your phone's home screen and share text directly from other apps via the system Share sheet.
-2. **Android Companion App (`android/`, `miinshare-android.apk`)**
+2. **Android Companion App (`android/`, `miinshare-android-v*.apk`)**
+   - **Floating Overlay Bubble (Highly Recommended)**: A draggable mini pill on top of any app. When your PC copies new text, a screenshot, or a file, it auto-expands for 6 seconds with a one-tap **Copy** or **Save** button (writes straight to the phone clipboard or `Downloads/miinshare/` without switching apps), plus a **Send to PC** button for instant two-way sync.
    - **Built-in QR Scanner, Phone-Side Confirmation & Echo Guard**: Tap **Scan QR to Connect** to pair directly with your PC. When a paired PC is auto-discovered on LAN (UDP `45876`), the phone pops up a confirmation dialog showing the PC's hostname, hardware model, and LAN address so you can verify it is your own computer before connecting — displays the connected PC name/model at the top of the app, and prevents phone-to-PC text from echoing back.
    - **Sync & Transfer History (100 Items)**: Browse the last 100 text clipboard entries and 100 file/screenshot transfers directly in the app, with one-tap copy, resend to PC, or save to phone.
-   - **Floating Overlay Bubble (Optional)**: Draggable mini overlay on top of any app. When your PC copies new text, a screenshot, or a file, it auto-expands for 6 seconds with a **Copy** / **Save** button (writes straight to phone clipboard or `Downloads/miinshare/` without switching apps) and a **Send to PC** button.
-   - **PC → Phone (Notification one-tap copy / save)**: Runs a lightweight SSE foreground service; new PC text, screenshots, or files trigger a notification for one-tap copy or download.
-   - **Phone → PC (Quick Settings Tile & System Share)**: Tap the **Send Clipboard to PC** tile, or share text, single/multiple photos, or any file via Android's **Share → Send to PC (miinshare)** sheet.
+   - **Notification One-Tap Copy/Save, Quick Settings Tile & System Share**: Copy or save from notifications, push your phone clipboard via the **Send Clipboard to PC** Quick Settings tile, or share text, single/multiple photos, or any file via Android's **Share → Send to PC (miinshare)** sheet.
 
-### Quick Start
+### How to Use
 
-#### 1. Windows PC
-- **Recommended (EXE)**: Download `miinshare.exe` from [Releases](https://github.com/AODRAS/miinshare/releases) and double-click to launch the tray service & QR popup.
-- **From source (Python 3.10+)**:
-  ```powershell
-  python gui_app.py        # QR popup + system tray mode
-  python server.py         # Pure terminal mode
-  ```
+#### Step 1: Launch on Windows PC
+1. Download the latest `miinshare-v*.exe` from [Releases](https://github.com/AODRAS/miinshare/releases) and double-click it (or run `python gui_app.py` / `python server.py` with Python 3.10+).
+2. Check **Remember pairing token** on the left panel if you want automatic discovery & phone-confirmed reconnection next time you launch PC.
+3. Note your **PC Device Name** shown at the top of the window (e.g. `DESKTOP-N5L2PSS (TIMI A7R)`).
+4. Close the window anytime to minimize it to the system tray (right-click tray icon to exit completely).
 
-Common CLI flags (`server.py` and `gui_app.py`):
+#### Step 2: Connect Your Phone (Same Wi-Fi)
+- **Option A — Android Companion App (Recommended for daily use)**:
+  1. Download and install the latest `miinshare-android-v*.apk` from [Releases](https://github.com/AODRAS/miinshare/releases).
+  2. Open `miinshare`, grant notification permission, and tap **Scan QR to Connect** to scan the QR code on your PC.
+  3. **Highly Recommended — Enable the Floating Overlay Bubble**: Tap **Grant & Enable Floating Overlay**, allow *Display over other apps*, and return to enable it. Now you never need to switch back to the app!
+- **Option B — Zero-Install Mobile Web / PWA**:
+  - Simply scan the PC QR code with your phone camera/browser to open the single-file mobile web UI (no app install required).
+
+#### Step 3: Everyday Workflows
+| Direction | Action | How to Do It |
+| --- | --- | --- |
+| **PC → Phone (Text)** | Copy on PC (`Ctrl+C`) | Floating bubble auto-expands for 6s → tap **Copy** (or tap **Copy** on notification). |
+| **PC → Phone (Screenshot / File)** | `Win+Shift+S` screenshot or `Ctrl+C` file in Explorer, or click **Send Files to Phone…** on PC | Floating bubble auto-expands → tap **Save** (saved to `Downloads/miinshare/`). |
+| **Phone → PC (Text)** | Copy text on phone | Tap floating bubble → **Send to PC**, OR pull down Quick Settings → **Send Clipboard to PC**, OR **Share → Send to PC (miinshare)**. |
+| **Phone → PC (Photos / Files)** | Send photos or documents | Select single/multiple photos or files → **Share → Send to PC (miinshare)**, OR use **Pick Files** in the app/web UI. Saved to `~/Downloads/miinshare` on PC. |
+| **Reconnect after PC restart** | Start `miinshare` on PC | Phone discovers PC on LAN and pops up a confirmation dialog with PC hostname & model → verify it is your PC → tap **Confirm Connect**. |
+| **Copying Passwords** | Pause sync temporarily | Click **Pause Monitoring** in PC window or tray right-click menu; click **Clear History** to wipe memory anytime. |
+
+#### Optional CLI Flags (`server.py` and `gui_app.py`)
 ```powershell
 --port 8765                # Listening port (default: 8765)
 --host 192.168.1.100       # Bind to a specific LAN IP
@@ -47,24 +61,20 @@ Common CLI flags (`server.py` and `gui_app.py`):
 --remember-token           # Persist pairing token across restarts (default: off)
 ```
 
-#### 2. Phone
-- **No-install Web / PWA**: Scan the QR code on your PC over the same Wi-Fi.
-- **Android Companion App**: Download `miinshare-android.apk` from [Releases](https://github.com/AODRAS/miinshare/releases), install it, paste the full PC URL (with `?token=...`), enable notification permission, and optionally add the **Send Clipboard to PC** Quick Settings tile.
-
 ### Windows Firewall Note
-`miinshare` never modifies your firewall automatically. If your phone cannot connect on the same Wi-Fi, set your network to **Private** and allow `miinshare.exe` / `python.exe` (or inbound TCP port `8765` on Private profile):
+`miinshare` never modifies your firewall automatically. If your phone cannot connect on the same Wi-Fi, set your network to **Private** and allow `miinshare-v*.exe` / `python.exe` (or inbound TCP port `8765` on Private profile):
 ```powershell
 New-NetFirewallRule -DisplayName "miinshare-8765" -Direction Inbound -Protocol TCP -LocalPort 8765 -Profile Private -Action Allow
 ```
 
 ### Project Layout
-- `server.py` — Local HTTP/SSE server, token auth, PWA manifest & `/share` target, in-memory history
-- `gui_app.py` — Desktop QR popup + system tray launcher (`tkinter`)
+- `server.py` — Local HTTP/SSE server, token auth, UDP `45876` discovery beacon, PWA & `/share`, streaming file API
+- `gui_app.py` — Desktop QR popup, live 100-item history panel & system tray launcher (`tkinter`)
 - `tray_win.py` — Zero-dependency Windows system tray (`ctypes` `Shell_NotifyIconW`)
-- `clipboard_win.py` — Windows clipboard read/write via Win32 `ctypes` (`CF_UNICODETEXT`)
+- `clipboard_win.py` — Windows clipboard text/image/file reader & writer (`ctypes`)
 - `qrcode_ansi.py` — Pure Python standard-library QR code encoder & terminal renderer
 - `index.html` — Single-file mobile web UI with PWA support
-- `android/` — Lightweight Android companion app (Kotlin, zero heavy frameworks)
+- `android/` — Lightweight Android companion app (Kotlin, ZXing QR scan, floating overlay)
 - `verify_prototype.py` — Automated verification script (synthetic test strings only)
 
 ### License
@@ -78,36 +88,50 @@ New-NetFirewallRule -DisplayName "miinshare-8765" -Direction Inbound -Protocol T
 <a id="中文"></a>
 ## 中文
 
-**miinshare** 是一个零云端、纯局域网的 **剪贴板（文本 / 截图 / 文件）同步与双向文件快传** 工具，包含 **零依赖 Windows 托盘端 / 手机免安装网页端** 与可选的 **极简安卓伴生 App**（内置扫码、局域网自动发现重连与悬浮窗快捷球，免 Root、免 ADB 实现准无感双端同步）。
+**miinshare** 是一个零云端、纯局域网的 **剪贴板（文本 / 截图 / 文件）同步与双向文件快传** 工具，包含 **零依赖 Windows 托盘端 / 手机免安装网页端** 与可选的 **极简安卓伴生 App**（内置扫码、手机端确认防误连、可拖动悬浮窗快捷球，免 Root、免 ADB 实现准无感双端同步）。
 
 ### 核心功能
-1. **Windows 电脑端（`miinshare.exe` / 纯 Python 3 标准库）**
+1. **Windows 电脑端（`miinshare-v*.exe` / 纯 Python 3 标准库）**
    - **文本 / 截图 / 文件剪贴板全同步**：电脑复制文本、`Win+Shift+S` 截图（纯标准库无损编码 PNG）或在资源管理器 `Ctrl+C` 复制文件（`CF_HDROP`），自动推送到手机端一键复制或保存。
-   - **双向局域网文件快传**：电脑端可直接选择文件发给手机（流式传输不占内存）；手机端也可批量上传图片/文件到电脑 `下载\miinshare\` 目录（默认单文件上限 200 MB，防重名、防路径穿越）。
+   - **双向局域网文件快传**：电脑端可直接选择文件发给手机（64 KB 流式下载不占内存）；手机端也可批量上传图片/文件到电脑 `下载\miinshare\` 目录（默认单文件上限 200 MB，防重名、防路径穿越）。
    - **系统托盘常驻**：关闭二维码窗口自动最小化到右下角托盘继续运行；单击托盘图标随时唤出，右键支持发送文件、打开接收文件夹、暂停监听、复制地址、清空历史、彻底退出。
-   - **可选「记住配对令牌」**：默认每次启动生成随机一次性令牌（无/错令牌一律返回 `403`）；勾选「记住配对令牌」后重启免重扫码（方便 PWA 与安卓伴生 App 自动重连），**剪贴板正文永不落盘**。
    - **局域网自动发现与本机身份展示**：通过 UDP `45876` 广播不含明文令牌的发现信标（含 IP/端口、电脑主机名与硬件型号、令牌短指纹），并在电脑窗口顶部显式展示本机名称与型号，便于手机端逐字核对。
+   - **可选「记住配对令牌」**：默认每次启动生成随机一次性令牌（无/错令牌一律返回 `403`）；勾选「记住配对令牌」后重启免重扫码，**剪贴板正文永不落盘**。
    - **实时同步与互传记录面板（100 条）**：电脑桌面窗口右侧内置最近 100 条剪贴板文本与 100 条文件/截图互传记录，支持一键重写入剪贴板或定位文件（仅内存保存，退出清空）。
-   - **暂停监听 & 清空历史**：电脑复制密码等敏感内容时一键暂停同步；随时一键清空内存记录。
    - **PWA + 系统分享（Web Share Target）**：手机浏览器可「添加到主屏幕」，并在其他 App 中通过系统「分享」发送文本到电脑。
-2. **安卓轻量伴生 App（`android/`，`miinshare-android.apk`）**
-   - **内置扫码连接、手机端确认（防误连）与防回声**：点 **「扫码连接电脑」** 直接扫码配对；局域网自动发现已配对电脑时，由手机端弹出确认窗口展示电脑主机名、型号与局域网地址，经用户核对点击「确认连接」后才建立同步，并在 App 顶部实时展示当前连接设备；手机发到电脑的文本带双端防回声，不会再弹回手机。
+2. **安卓轻量伴生 App（`android/`，`miinshare-android-v*.apk`）**
+   - **悬浮窗快捷球（强烈推荐开启）**：显示在其他应用顶层的可拖动迷你悬浮胶囊。电脑复制文本、截图或文件时自动展开 6 秒，直接点 **「复制」** 写入手机剪贴板或点 **「保存」** 存入 `Downloads/miinshare/`，点 **「发电脑」** 秒传手机剪贴板，全程无需切回本应用！
+   - **内置扫码连接、手机端确认（防误连）与防回声**：点 **「扫码连接电脑」** 直接扫码配对；局域网自动发现已配对电脑时，由私人的手机端弹出确认窗口展示电脑主机名、型号与局域网地址，经用户核对点击「确认连接」后才建立同步，并在 App 顶部实时展示当前连接设备；手机发到电脑的文本带双端防回声，绝不会再弹回手机。
    - **同步与互传记录（最近 100 条）**：App 内直接查看最近 100 条剪贴板同步记录与 100 条文件/截图互传记录，支持一键复制、重发到电脑或保存到手机。
-   - **悬浮窗快捷球（可选）**：显示在其他应用上层的可拖动迷你悬浮球。电脑复制文本、截图或文件时自动展开 6 秒，直接点 **「复制」** 或 **「保存」**（自动写入手机剪贴板或 `Downloads/miinshare/`），也可点 **「发电脑」** 秒传。
-   - **电脑 → 手机（通知栏一键复制/保存）**：后台实时 SSE 连接，电脑复制新文本、截图或文件即弹通知，点一下直接复制或保存，无需切换 App。
-   - **手机 → 电脑（下拉快捷磁贴 & 系统分享）**：下拉控制中心点 **「发剪贴板到电脑」** 秒传文本；或在任意 App 选中文本、相册勾选单张/多张图片或任意文件，点 **「分享 → 发送到电脑 (miinshare)」** 直接传到电脑。
+   - **通知栏一键复制/保存、快捷磁贴 & 系统分享**：支持通知栏快捷操作、下拉控制中心「发剪贴板到电脑」磁贴，以及在任意 App / 相册中选中文本、单张或多张图片/文件点 **「分享 → 发送到电脑 (miinshare)」**。
 
-### 快速开始
+### 如何操作（三步上手）
 
-#### 1. Windows 电脑端
-- **推荐（EXE）**：从 [Releases](https://github.com/AODRAS/miinshare/releases) 下载 `miinshare.exe`，双击即启动并弹出二维码窗口（关闭窗口自动缩入托盘）。
-- **源码运行（Python 3.10+）**：
-  ```powershell
-  python gui_app.py        # 二维码弹窗 + 系统托盘常驻模式
-  python server.py         # 纯命令行模式
-  ```
+#### 第一步：启动 Windows 电脑端
+1. 从 [Releases](https://github.com/AODRAS/miinshare/releases) 下载最新版 `miinshare-v*.exe` 并双击运行（也可在安装 Python 3.10+ 的电脑上直接运行 `python gui_app.py` 或命令行版 `python server.py`）。
+2. 如希望电脑重启后手机能自动发现并弹窗确认重连，建议勾选左侧的 **「记住配对令牌（重启自动重连）」**。
+3. 留意窗口左上角蓝色条显示的 **「本机设备」** 名称与型号（例如 `DESKTOP-N5L2PSS (TIMI A7R)`），后续手机确认连接时用于核对身份。
+4. 点窗口右上角 `×` 或「隐藏到托盘」即可缩入右下角系统托盘后台运行；需要彻底关闭时在窗口或托盘右键点 **「停止服务并退出」**。
 
-常用参数（`server.py` 与 `gui_app.py` 均支持）：
+#### 第二步：连接手机（确保与电脑在同一 Wi-Fi）
+- **方式 A：安装安卓伴生 App（日常主力强烈推荐）**
+  1. 从 [Releases](https://github.com/AODRAS/miinshare/releases) 下载安装最新版 `miinshare-android-v*.apk`。
+  2. 打开 `miinshare`，允许通知权限，点击 **「扫码连接电脑」** 扫描电脑窗口上的二维码即完成配对。
+  3. **强烈推荐开启「悬浮窗快捷球」**：点击 App 内的 **「授权并开启悬浮窗快捷球」**，在系统设置中勾选允许「显示在其他应用上层」后返回开启。开启后悬浮球常驻屏幕侧边可自由拖动，日常互传几乎完全不用切回 App！
+- **方式 B：免安装手机网页 / PWA（临时使用）**
+  - 直接用手机相机或浏览器扫描电脑二维码即可打开单文件网页端，无需安装任何 App。
+
+#### 第三步：日常使用速查
+| 场景 | 操作方式 |
+| --- | --- |
+| **电脑 → 手机传文本** | 电脑 `Ctrl+C` 复制文本 → 手机悬浮球自动展开 6 秒 → 点 **「复制」** 直接进手机剪贴板（也可点通知栏复制）。 |
+| **电脑 → 手机传截图 / 文件** | 电脑 `Win+Shift+S` 截图、资源管理器 `Ctrl+C` 复制文件，或点电脑窗口 **「发送文件到手机…」** → 手机悬浮球自动展开 → 点 **「保存」** 自动存入手机 `Downloads/miinshare/`。 |
+| **手机 → 电脑传文本** | 手机复制文本后，点悬浮球 **「发电脑」**；或下拉控制中心点 **「发剪贴板到电脑」** 磁贴；或在任意 App 选中文本点 **「分享 → 发送到电脑 (miinshare)」**。 |
+| **手机 → 电脑传照片 / 文件** | 相册勾选单张/多张图片或文件管理选任意文件 → 点 **「分享 → 发送到电脑 (miinshare)」**；或在 App/网页中点「选文件/图片上传」。文件自动保存到电脑 `下载\miinshare\`。 |
+| **电脑重启后重连** | 电脑重新启动 `miinshare` 后，手机自动发现并弹出确认窗口显示电脑主机名与型号 → 核对确认是自己的电脑 → 点 **「确认连接」** 即可。 |
+| **电脑复制密码等敏感内容** | 在电脑窗口或托盘右键点 **「暂停监听」**；随时可点 **「清空记录」** 清除内存历史。 |
+
+#### 常用命令行参数（`server.py` 与 `gui_app.py` 均支持）
 ```powershell
 --port 8765                # 监听端口（默认 8765）
 --host 192.168.1.100       # 手动指定局域网 IP
@@ -118,24 +142,20 @@ New-NetFirewallRule -DisplayName "miinshare-8765" -Direction Inbound -Protocol T
 --remember-token           # 启用固定配对令牌（默认关闭）
 ```
 
-#### 2. 手机端
-- **免装网页 / PWA**：同一 Wi-Fi 下直接扫码打开即可。
-- **安卓伴生 App**：从 [Releases](https://github.com/AODRAS/miinshare/releases) 下载安装 `miinshare-android.apk`，粘贴电脑端完整地址（含 `?token=...`），开启通知权限，并在下拉控制中心编辑添加「发剪贴板到电脑」磁贴即可体验准无感同步。
-
 ### Windows 防火墙放行说明
-本程序**不会**自动修改防火墙。如同一 Wi-Fi 下手机连不上，请将电脑网络设为 **专用网络**，并在 Windows Defender 防火墙放行 `miinshare.exe` / `python.exe` 或 TCP `8765` 端口：
+本程序**不会**自动修改防火墙。如同一 Wi-Fi 下手机连不上，请将电脑网络设为 **专用网络**，并在 Windows Defender 防火墙放行 `miinshare-v*.exe` / `python.exe` 或 TCP `8765` 端口：
 ```powershell
 New-NetFirewallRule -DisplayName "miinshare-8765" -Direction Inbound -Protocol TCP -LocalPort 8765 -Profile Private -Action Allow
 ```
 
 ### 目录结构
-- `server.py`：本地 HTTP/SSE 服务端、令牌鉴权、PWA 与 `/share` 入口、内存历史
-- `gui_app.py`：桌面二维码弹窗 + 系统托盘常驻入口（`tkinter`）
+- `server.py`：本地 HTTP/SSE 服务端、令牌鉴权、UDP `45876` 发现广播、PWA 与 `/share`、流式文件接口
+- `gui_app.py`：桌面二维码弹窗、100 条同步记录面板与系统托盘入口（`tkinter`）
 - `tray_win.py`：零依赖 Windows 系统托盘模块（`ctypes` `Shell_NotifyIconW`）
-- `clipboard_win.py`：Windows 剪贴板读写（Win32 `ctypes` `CF_UNICODETEXT`）
+- `clipboard_win.py`：Windows 剪贴板文本/截图/文件读写（`ctypes`）
 - `qrcode_ansi.py`：纯 Python 标准库 QR Code 生成与终端渲染
 - `index.html`：单文件竖屏中文移动端页面（含 PWA）
-- `android/`：轻量安卓伴生 App 源码（Kotlin，极简依赖）
+- `android/`：轻量安卓伴生 App 源码（Kotlin、ZXing 扫码、悬浮窗快捷球）
 - `verify_prototype.py`：自动化验收脚本（仅使用合成测试文本）
 
 ### 开源协议

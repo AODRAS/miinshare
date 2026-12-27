@@ -26,6 +26,8 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import com.google.zxing.integration.android.IntentIntegrator
 
 class MainActivity : Activity() {
@@ -167,10 +169,27 @@ class MainActivity : Activity() {
     private fun buildUi(): View {
         val scroll = ScrollView(this).apply {
             setBackgroundColor(Color.parseColor("#F4F6F9"))
+            clipToPadding = false
         }
+        val basePadH = dp(14)
+        val basePadTop = dp(16)
+        val basePadBottom = dp(28)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), dp(16), dp(14), dp(28))
+            setPadding(basePadH, basePadTop, basePadH, basePadBottom)
+        }
+        // 适配 Android 15 强制 Edge-to-Edge：不隐藏状态栏，精准叠加状态栏/挖孔屏/导航栏安全距离
+        ViewCompat.setOnApplyWindowInsetsListener(scroll) { _, insets ->
+            val bars = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+            )
+            root.setPadding(
+                basePadH + bars.left,
+                basePadTop + bars.top,
+                basePadH + bars.right,
+                basePadBottom + bars.bottom,
+            )
+            insets
         }
 
         // 顶部标题与状态
