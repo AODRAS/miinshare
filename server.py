@@ -33,7 +33,7 @@ from clipboard_win import (
 )
 from qrcode_ansi import render_qr_terminal
 
-APP_VERSION = "0.6.1"
+APP_VERSION = "0.7.0"
 REPO_URL = "https://github.com/AODRAS/miinshare"
 DEFAULT_PORT = 8765
 DEFAULT_MAX_BYTES = 1024 * 1024  # 1 MB 文本上限
@@ -285,6 +285,7 @@ class ClipboardStore:
         self._last_phone_text: str | None = None
         self._ignore_clip_seq: int | None = None
         self._on_phone_file_cb: Callable[[dict[str, Any]], None] | None = None
+        self.device_id = secrets.token_hex(6)
 
     def set_on_phone_file_callback(self, cb: Callable[[dict[str, Any]], None] | None) -> None:
         self._on_phone_file_cb = cb
@@ -342,6 +343,8 @@ class ClipboardStore:
             "max_file_bytes": self.max_file_bytes,
             "paused": self._paused,
             "pc_info": self.pc_info,
+            "host_device_id": self.device_id,
+            "peer_count": len(self._subscribers) + 1,
             "current": self._current,
             "history": list(self._history),
             "files": files_list,
@@ -360,11 +363,13 @@ class ClipboardStore:
         q: queue.Queue[str] = queue.Queue(maxsize=32)
         with self._lock:
             self._subscribers.add(q)
+            self._broadcast_locked("state", self._build_snapshot_locked())
         return q
 
     def unsubscribe(self, q: queue.Queue[str]) -> None:
         with self._lock:
             self._subscribers.discard(q)
+            self._broadcast_locked("state", self._build_snapshot_locked())
 
     def _broadcast_locked(self, event_name: str, payload: dict[str, Any]) -> None:
         data = f"event: {event_name}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
@@ -404,6 +409,8 @@ class ClipboardStore:
                 "id": self._next_id,
                 "text": norm,
                 "source": "pc",
+                "sender_id": self.device_id,
+                "sender_name": self.pc_info["display_name"],
                 "timestamp": _now_iso(),
                 "size_bytes": size_bytes,
             }
@@ -416,8 +423,14 @@ class ClipboardStore:
         _log(f"检测到电脑剪贴板更新（来源=pc，大小={size_bytes} 字节，版本={snapshot['version']}）")
         return True
 
-    def update_from_phone(self, text: str) -> dict[str, Any]:
-        """手机端提交文本时写入电脑剪贴板并记录到内存历史（防回声）。"""
+    def update_from_phone(
+        self,
+        text: str,
+        sender_id: str = "",
+        sender_name: str = "",
+        source: str = "phone",
+    ) -> dict[str, Any]:
+        """远端设备（手机或其他电脑）提交文本时写入本机剪贴板并广播给房间内其他全部设备（防回声）。"""
         norm = normalize_newlines(text)
         size_bytes = len(norm.encode("utf-8"))
         if size_bytes > self.max_bytes:
@@ -438,7 +451,9 @@ class ClipboardStore:
             entry = {
                 "id": self._next_id,
                 "text": norm,
-                "source": "phone",
+                "source": source if source in ("phone", "pc") else "phone",
+                "sender_id": sender_id or "remote",
+                "sender_name": sender_name or ("其他电脑" if source == "pc" else "手机"),
                 "timestamp": _now_iso(),
                 "size_bytes": size_bytes,
             }
@@ -448,7 +463,7 @@ class ClipboardStore:
             self._history.appendleft(entry)
             snapshot = self._build_snapshot_locked()
             self._broadcast_locked("state", snapshot)
-        _log(f"已写入电脑剪贴板（来源=phone，大小={size_bytes} 字节，版本={snapshot['version']}）")
+        _log(f"已写入电脑剪贴板（来源={entry['source']}，大小={size_bytes} 字节，版本={snapshot['version']}）")
         return snapshot
 
     def register_pc_image(self, data: bytes, mime: str, ext: str) -> bool:
@@ -786,8 +801,16 @@ class MiinShareHandler(BaseHTTPRequestHandler):
             )
             return
 
+        sender_id = str(payload.get("sender_id") or self.headers.get("X-Device-Id") or "").strip()[:48]
+        sender_name = unquote(str(payload.get("sender_name") or self.headers.get("X-Device-Name") or "")).strip()[:80]
+        source = str(payload.get("source") or "phone").strip()
         try:
-            snapshot = store.update_from_phone(text)
+            snapshot = store.update_from_phone(
+                text,
+                sender_id=sender_id,
+                sender_name=sender_name,
+                source=source,
+            )
         except ValueError as exc:
             self._send_json(
                 HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
@@ -1020,6 +1043,7 @@ def _discovery_broadcast_loop(
                     "hostname": pc_info["hostname"],
                     "model": pc_info["model"],
                     "display_name": pc_info["display_name"],
+                    "device_type": "pc",
                     "token_fp": token_fingerprint(server.token),
                 },
                 ensure_ascii=False,

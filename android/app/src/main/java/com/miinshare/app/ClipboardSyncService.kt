@@ -137,8 +137,9 @@ class ClipboardSyncService : Service() {
                         val cur = snapshot.current
                         if (cur != null && cur.text.isNotEmpty() && cur.id != lastNotifiedTextId) {
                             lastNotifiedTextId = cur.id
-                            val isEchoFromPhone = cur.source != "pc" || cur.text == SyncState.lastSentByPhoneText
-                            if (!isFirst && !isEchoFromPhone) {
+                            val isSelf = (cur.senderId.isNotEmpty() && cur.senderId == MiinShareApi.localDeviceId) ||
+                                cur.text == SyncState.lastSentByPhoneText
+                            if (!isFirst && !isSelf) {
                                 showClipboardNotification(cur)
                                 floatingOverlay?.onNewPcClipboard()
                             }

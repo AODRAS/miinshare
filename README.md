@@ -7,7 +7,7 @@
 <a id="english"></a>
 ## English
 
-**miinshare** is a lightweight, zero-cloud, LAN-only **clipboard (text, screenshot, file) sync & two-way file transfer** toolkit between your Windows PC and Android phone — featuring a **zero-dependency Windows tray app / web UI** and an optional **lightweight Android companion app** with QR scan, phone-confirmed LAN discovery, and a draggable floating overlay bubble (no Root, no ADB).
+**miinshare** is a lightweight, zero-cloud, LAN-only **multi-device clipboard (text, screenshot, file) sync & two-way file transfer** toolkit supporting **PC ↔ Phone, Phone ↔ Phone, PC ↔ PC, and arbitrary N-device sync groups** — with a zero-dependency Windows tray app, mobile web/PWA, lightweight Android companion app (can act as either Host or Client), phone-confirmed LAN discovery, draggable floating overlay, and optional **Bluetooth RFCOMM near-field key handshake** (no Root, no ADB).
 
 ### Features
 1. **Windows PC Server & Tray App (`miinshare-v*.exe` / Python 3 stdlib)**
@@ -17,8 +17,12 @@
    - **LAN Auto-Discovery & Device Identity**: Broadcasts a token-free UDP discovery beacon on port `45876` (containing host/port, PC hostname & hardware model, and a short SHA-256 token fingerprint — never the plaintext token) and displays the PC name/model on the desktop window for visual verification.
    - **Optional Remember Pairing Token**: Defaults to a fresh random one-time token per launch (`403` on invalid/missing token). Check **Remember pairing token** to keep the same token across restarts — clipboard content is **never** written to disk.
    - **Live Sync History Panel (100 Items)**: Desktop window includes a live 100-item history panel for both text clipboard sync and file/screenshot transfers (in-memory only, cleared on exit).
+   - **PC ↔ PC & Multi-Device Sync**: Windows can run as a Host or click **Join Other PC/Phone…** to join another Windows PC or an Android Phone Host, syncing clipboard & files across any number of connected devices with per-device echo prevention (`sender_id`).
+   - **Optional Bluetooth RFCOMM Handshake**: PCs with Bluetooth can enable **Bluetooth Secure Handshake** to exchange the LAN port & one-time token over encrypted near-field Bluetooth before switching to high-speed Wi-Fi LAN (gracefully disabled on PCs without Bluetooth).
    - **PWA & Web Share Target**: Add the web page to your phone's home screen and share text directly from other apps via the system Share sheet.
 2. **Android Companion App (`android/`, `miinshare-android-v*.apk`)**
+   - **Phone Host Mode (Phone ↔ Phone & Multi-Device)**: Tap **Start Local Host Room** on any Android phone to launch a built-in lightweight HTTP/SSE server + on-screen QR code so other phones and PCs can join directly.
+   - **Optional Bluetooth Key Handshake**: Tap **Bluetooth Receive Key (Optional)** to fetch the host's LAN URL & token over near-field Bluetooth from a paired phone or PC (permission requested only on click).
    - **Floating Overlay Bubble (Highly Recommended)**: A draggable mini pill on top of any app. When your PC copies new text, a screenshot, or a file, it auto-expands for 6 seconds with a one-tap **Copy** or **Save** button (writes straight to the phone clipboard or `Downloads/miinshare/` without switching apps), plus a **Send to PC** button for instant two-way sync.
    - **Built-in QR Scanner, Phone-Side Confirmation & Echo Guard**: Tap **Scan QR to Connect** to pair directly with your PC. When a paired PC is auto-discovered on LAN (UDP `45876`), the phone pops up a confirmation dialog showing the PC's hostname, hardware model, and LAN address so you can verify it is your own computer before connecting — displays the connected PC name/model at the top of the app, and prevents phone-to-PC text from echoing back.
    - **Sync & Transfer History (100 Items)**: Browse the last 100 text clipboard entries and 100 file/screenshot transfers directly in the app, with one-tap copy, resend to PC, or save to phone.
@@ -88,7 +92,7 @@ New-NetFirewallRule -DisplayName "miinshare-8765" -Direction Inbound -Protocol T
 <a id="中文"></a>
 ## 中文
 
-**miinshare** 是一个零云端、纯局域网的 **剪贴板（文本 / 截图 / 文件）同步与双向文件快传** 工具，包含 **零依赖 Windows 托盘端 / 手机免安装网页端** 与可选的 **极简安卓伴生 App**（内置扫码、手机端确认防误连、可拖动悬浮窗快捷球，免 Root、免 ADB 实现准无感双端同步）。
+**miinshare** 是一个零云端、纯局域网的 **多设备剪贴板（文本 / 截图 / 文件）同步与双向文件快传** 工具，支持 **电脑↔手机、手机↔手机、电脑↔电脑以及不限设备类型的多台自由组合同步**——包含零依赖 Windows 托盘端、免装网页端与轻量安卓伴生端（可做主机也可加入他人），提供手机端确认防误连、可拖动悬浮球以及**可选的蓝牙近场密钥握手**（免 Root、免 ADB）。
 
 ### 核心功能
 1. **Windows 电脑端（`miinshare-v*.exe` / 纯 Python 3 标准库）**
@@ -98,8 +102,12 @@ New-NetFirewallRule -DisplayName "miinshare-8765" -Direction Inbound -Protocol T
    - **局域网自动发现与本机身份展示**：通过 UDP `45876` 广播不含明文令牌的发现信标（含 IP/端口、电脑主机名与硬件型号、令牌短指纹），并在电脑窗口顶部显式展示本机名称与型号，便于手机端逐字核对。
    - **可选「记住配对令牌」**：默认每次启动生成随机一次性令牌（无/错令牌一律返回 `403`）；勾选「记住配对令牌」后重启免重扫码，**剪贴板正文永不落盘**。
    - **实时同步与互传记录面板（100 条）**：电脑桌面窗口右侧内置最近 100 条剪贴板文本与 100 条文件/截图互传记录，支持一键重写入剪贴板或定位文件（仅内存保存，退出清空）。
+   - **电脑↔电脑与多台自由组网**：Windows 既可作为主机，也可点击 **「加入其他电脑/手机…」** 加入另一台电脑或安卓手机主机，实现不限设备类型的多台同步（按设备 ID 精准防回声）。
+   - **可选蓝牙近场安全握手**：具备蓝牙的电脑可开启 **「蓝牙安全握手」**，通过近场加密蓝牙传输局域网端口与一次性密钥，握手后再走高速 Wi-Fi 传输（无蓝牙电脑自动禁用该按钮，不影响正常使用）。
    - **PWA + 系统分享（Web Share Target）**：手机浏览器可「添加到主屏幕」，并在其他 App 中通过系统「分享」发送文本到电脑。
 2. **安卓轻量伴生 App（`android/`，`miinshare-android-v*.apk`）**
+   - **手机主机模式（手机↔手机 / 多台同步）**：任意安卓手机点击 **「开启本机共享房间（做主机）」** 即可作为局域网主机并弹出二维码，另一台手机扫码或电脑加入即可多端同步。
+   - **可选蓝牙接收密钥**：点击 **「蓝牙接收密钥(可选)」**，从系统已配对的手机或电脑通过近场蓝牙安全获取端口与密钥，核对弹窗确认后接入局域网（按需申请蓝牙权限，不点不弹）。
    - **悬浮窗快捷球（强烈推荐开启）**：显示在其他应用顶层的可拖动迷你悬浮胶囊。电脑复制文本、截图或文件时自动展开 6 秒，直接点 **「复制」** 写入手机剪贴板或点 **「保存」** 存入 `Downloads/miinshare/`，点 **「发电脑」** 秒传手机剪贴板，全程无需切回本应用！
    - **内置扫码连接、手机端确认（防误连）与防回声**：点 **「扫码连接电脑」** 直接扫码配对；局域网自动发现已配对电脑时，由私人的手机端弹出确认窗口展示电脑主机名、型号与局域网地址，经用户核对点击「确认连接」后才建立同步，并在 App 顶部实时展示当前连接设备；手机发到电脑的文本带双端防回声，绝不会再弹回手机。
    - **同步与互传记录（最近 100 条）**：App 内直接查看最近 100 条剪贴板同步记录与 100 条文件/截图互传记录，支持一键复制、重发到电脑或保存到手机。

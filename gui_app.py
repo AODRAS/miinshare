@@ -6,12 +6,20 @@ import argparse
 import ctypes
 import os
 import subprocess
+import threading
 import tkinter as tk
 import webbrowser
 from pathlib import Path
 from tkinter import filedialog, messagebox
 
+from bluetooth_win import (
+    BluetoothPairingServer,
+    fetch_pairing_via_bluetooth,
+    is_bluetooth_available,
+    list_paired_bluetooth_devices,
+)
 from clipboard_win import ClipboardError, set_clipboard_text
+from pc_client import LanDiscoveryScanner, MiinSharePcClient, parse_pairing_url
 from qrcode_ansi import make_qr_matrix
 from server import (
     APP_VERSION,
@@ -108,6 +116,12 @@ def main(argv: list[str] | None = None) -> int:
     active_tab = {"name": "text"}  # "text" | "files"
     last_rendered_version = {"value": -1}
     displayed_items: list[dict] = []
+    joined_client: dict[str, MiinSharePcClient | None] = {"instance": None}
+    bt_available = is_bluetooth_available()
+    bt_server: BluetoothPairingServer | None = None
+
+    scanner = LanDiscoveryScanner(own_port_getter=lambda: actual_port)
+    scanner.start()
 
     main_wrap = tk.Frame(root, bg="#f4f6f9", padx=16, pady=14)
     main_wrap.pack(fill="both", expand=True)
@@ -231,12 +245,25 @@ def main(argv: list[str] | None = None) -> int:
     file_row.pack(fill="x", pady=(0, 6))
 
     def on_send_files() -> None:
-        paths = filedialog.askopenfilenames(title="选择要发送到手机的文件")
+        paths = filedialog.askopenfilenames(title="选择要发送的文件")
         if not paths:
+            return
+        cli = joined_client["instance"]
+        if cli is not None:
+            def _upload_bg() -> None:
+                ok_cnt = 0
+                for p_str in paths:
+                    ok, _ = cli.upload_file(Path(p_str))
+                    if ok:
+                        ok_cnt += 1
+                root.after(0, lambda: feedback_var.set(f"已上传 {ok_cnt}/{len(paths)} 个文件到同步组"))
+
+            threading.Thread(target=_upload_bg, daemon=True).start()
+            feedback_var.set(f"正在上传 {len(paths)} 个文件到同步组…")
             return
         added = server.store.register_pc_files(list(paths), from_clipboard=False)
         if added:
-            feedback_var.set(f"已共享 {len(added)} 个文件到手机，请在手机端点击保存")
+            feedback_var.set(f"已共享 {len(added)} 个文件到同步组，请在其他设备点击保存")
         else:
             feedback_var.set("未添加文件（可能超过单文件大小上限）")
 
@@ -325,6 +352,241 @@ def main(argv: list[str] | None = None) -> int:
         pady=5,
         cursor="hand2",
     ).pack(side="left", expand=True, fill="x", padx=(5, 0))
+
+    # 多设备组网 & 可选蓝牙安全握手行
+    mesh_row = tk.Frame(left_col, bg="#f4f6f9")
+    mesh_row.pack(fill="x", pady=(0, 6))
+
+    join_btn = tk.Button(
+        mesh_row,
+        text="加入其他电脑/手机…",
+        font=("Microsoft YaHei UI", 8),
+        bg="#ffffff",
+        fg="#0f766e",
+        activebackground="#f0fdfa",
+        relief="solid",
+        bd=1,
+        pady=4,
+        cursor="hand2",
+    )
+    bt_btn = tk.Button(
+        mesh_row,
+        text="蓝牙安全握手(关)" if bt_available else "无蓝牙适配器",
+        font=("Microsoft YaHei UI", 8),
+        bg="#ffffff",
+        fg="#475569" if bt_available else "#94a3b8",
+        relief="solid",
+        bd=1,
+        pady=4,
+        state="normal" if bt_available else "disabled",
+        cursor="hand2" if bt_available else "arrow",
+    )
+
+    def leave_joined_room() -> None:
+        cli = joined_client["instance"]
+        if cli is not None:
+            cli.stop()
+            joined_client["instance"] = None
+        server.store.set_paused(False)
+        join_btn.config(text="加入其他电脑/手机…", fg="#0f766e")
+        run_badge.config(text="● 主机运行中", fg="#16a34a")
+        feedback_var.set("已退出外部同步组，恢复本机主机模式")
+        last_rendered_version["value"] = -1
+
+    def connect_to_remote(raw_url: str, display_hint: str = "") -> None:
+        parsed = parse_pairing_url(raw_url)
+        if not parsed:
+            messagebox.showwarning("地址无效", "请提供包含 ?token=... 的完整局域网配对地址")
+            return
+        r_host, r_port, r_token = parsed
+        old = joined_client["instance"]
+        if old is not None:
+            old.stop()
+        # 加入外部房间时暂停本机主机轮询，防止双写冲突
+        server.store.set_paused(True)
+        cli = MiinSharePcClient(
+            host=r_host,
+            port=r_port,
+            token=r_token,
+            download_dir=server.store.download_dir,
+            poll_interval=args.poll_interval,
+            on_state=lambda st: root.after(0, lambda: render_records(st, force=False)),
+            on_status=lambda msg: root.after(0, lambda: feedback_var.set(msg)),
+        )
+        joined_client["instance"] = cli
+        cli.start()
+        join_btn.config(text="退出同步组(切回主机)", fg="#b91c1c")
+        run_badge.config(text="● 已加入同步组", fg="#2563eb")
+        feedback_var.set(f"正在加入同步组：{display_hint or f'{r_host}:{r_port}'}")
+        last_rendered_version["value"] = -1
+
+    def open_join_dialog() -> None:
+        if joined_client["instance"] is not None:
+            leave_joined_room()
+            return
+
+        dlg = tk.Toplevel(root)
+        dlg.title("加入其他电脑或手机同步组")
+        dlg.configure(bg="#f4f6f9")
+        dlg.resizable(False, False)
+        dlg.transient(root)
+        dlg.grab_set()
+
+        wrap = tk.Frame(dlg, bg="#f4f6f9", padx=16, pady=14)
+        wrap.pack(fill="both", expand=True)
+
+        tk.Label(
+            wrap,
+            text="粘贴对方主机的局域网地址（或通过蓝牙近场安全接收密钥）",
+            font=("Microsoft YaHei UI", 9, "bold"),
+            bg="#f4f6f9",
+            fg="#18202c",
+        ).pack(anchor="w", pady=(0, 6))
+
+        peers = scanner.get_peers()
+        peer_desc = (
+            "附近发现的主机：" + " | ".join(f"{p['display_name']} ({p['host']}:{p['port']})" for p in peers)
+            if peers
+            else "暂未在局域网发现其他在线主机（确保对方已启动 miinshare 主机）"
+        )
+        tk.Label(
+            wrap,
+            text=peer_desc,
+            font=("Microsoft YaHei UI", 8),
+            bg="#f4f6f9",
+            fg="#2563eb" if peers else "#64748b",
+            wraplength=420,
+            justify="left",
+        ).pack(anchor="w", pady=(0, 8))
+
+        entry_var = tk.StringVar()
+        tk.Entry(
+            wrap,
+            textvariable=entry_var,
+            font=("Consolas", 9),
+            width=54,
+            relief="solid",
+            bd=1,
+        ).pack(fill="x", ipady=5, pady=(0, 8))
+
+        bt_status_var = tk.StringVar(value="")
+
+        def on_bt_fetch() -> None:
+            bt_devs = list_paired_bluetooth_devices()
+            if not bt_devs:
+                bt_status_var.set("未发现系统已配对的蓝牙设备，请先在 Windows 蓝牙设置配对")
+                return
+            pick = tk.Toplevel(dlg)
+            pick.title("选择已配对蓝牙设备")
+            pick.configure(bg="#f4f6f9")
+            pick.transient(dlg)
+            pick.grab_set()
+            lb = tk.Listbox(pick, width=42, height=8, font=("Microsoft YaHei UI", 9))
+            lb.pack(padx=12, pady=(12, 8))
+            for d in bt_devs:
+                lb.insert("end", f"{d['name']}  ({d['mac']})")
+
+            def do_connect_bt() -> None:
+                sel = lb.curselection()
+                if not sel:
+                    return
+                dev = bt_devs[sel[0]]
+                pick.destroy()
+                bt_status_var.set(f"正在通过蓝牙连接 {dev['name']} 获取配对密钥…")
+
+                def _worker() -> None:
+                    ok, res = fetch_pairing_via_bluetooth(dev["mac"])
+
+                    def _done() -> None:
+                        if ok and isinstance(res, dict):
+                            got_url = str(res.get("url", ""))
+                            got_name = str((res.get("pc_info") or {}).get("display_name") or dev["name"])
+                            entry_var.set(got_url)
+                            if messagebox.askyesno(
+                                "蓝牙握手成功，确认连接？",
+                                f"对端设备：{got_name}\n地址：{got_url.split('?')[0]}\n\n确认加入该设备的同步组？",
+                                parent=dlg,
+                            ):
+                                dlg.destroy()
+                                connect_to_remote(got_url, got_name)
+                        else:
+                            bt_status_var.set(str(res))
+
+                    root.after(0, _done)
+
+                threading.Thread(target=_worker, daemon=True).start()
+
+            tk.Button(
+                pick,
+                text="通过蓝牙获取密钥",
+                command=do_connect_bt,
+                bg="#2563eb",
+                fg="#ffffff",
+                relief="flat",
+                pady=5,
+            ).pack(fill="x", padx=12, pady=(0, 12))
+
+        row_btns = tk.Frame(wrap, bg="#f4f6f9")
+        row_btns.pack(fill="x", pady=(0, 6))
+        tk.Button(
+            row_btns,
+            text="确认加入同步组",
+            command=lambda: (dlg.destroy(), connect_to_remote(entry_var.get())),
+            font=("Microsoft YaHei UI", 9),
+            bg="#2563eb",
+            fg="#ffffff",
+            relief="flat",
+            pady=5,
+        ).pack(side="left", expand=True, fill="x", padx=(0, 6))
+        if bt_available:
+            tk.Button(
+                row_btns,
+                text="蓝牙接收密钥(可选)",
+                command=on_bt_fetch,
+                font=("Microsoft YaHei UI", 9),
+                bg="#ffffff",
+                fg="#2563eb",
+                relief="solid",
+                bd=1,
+                pady=5,
+            ).pack(side="left", expand=True, fill="x", padx=(6, 0))
+
+        tk.Label(
+            wrap,
+            textvariable=bt_status_var,
+            font=("Microsoft YaHei UI", 8),
+            bg="#f4f6f9",
+            fg="#2563eb",
+            wraplength=420,
+        ).pack(anchor="w")
+
+    def on_toggle_bt_server() -> None:
+        nonlocal bt_server
+        if bt_server is not None and bt_server.active:
+            bt_server.stop()
+            bt_server = None
+            bt_btn.config(text="蓝牙安全握手(关)", fg="#475569", bg="#ffffff")
+            feedback_var.set("已关闭蓝牙安全握手监听")
+            return
+        srv = BluetoothPairingServer(
+            get_payload=lambda: {
+                "app": "miinshare",
+                "url": current_url["value"],
+                "pc_info": server.store.pc_info,
+                "device_type": "pc",
+            },
+            on_event=lambda msg: root.after(0, lambda: feedback_var.set(msg)),
+        )
+        ok, msg = srv.start()
+        if ok:
+            bt_server = srv
+            bt_btn.config(text="蓝牙安全握手(开)", fg="#166534", bg="#dcfce7")
+        feedback_var.set(msg)
+
+    join_btn.config(command=open_join_dialog)
+    bt_btn.config(command=on_toggle_bt_server)
+    join_btn.pack(side="left", expand=True, fill="x", padx=(0, 5))
+    bt_btn.pack(side="left", expand=True, fill="x", padx=(5, 0))
 
     token_row = tk.Frame(left_col, bg="#f4f6f9")
     token_row.pack(fill="x", pady=(0, 6))
@@ -432,6 +694,11 @@ def main(argv: list[str] | None = None) -> int:
         if closing["done"]:
             return
         closing["done"] = True
+        scanner.stop()
+        if bt_server is not None:
+            bt_server.stop()
+        if joined_client["instance"] is not None:
+            joined_client["instance"].stop()
         if tray is not None:
             tray.stop()
         try:
@@ -589,6 +856,19 @@ def main(argv: list[str] | None = None) -> int:
                 feedback_var.set(f"写入剪贴板失败：{exc}")
             return
 
+        cli = joined_client["instance"]
+        if cli is not None:
+            fid = item.get("id", "")
+            fname = item.get("name", "download.bin")
+            feedback_var.set(f"正在下载：{fname}…")
+
+            def _dl_bg() -> None:
+                ok, res = cli.download_file(fid, fname)
+                root.after(0, lambda: feedback_var.set(f"已保存到：{res}" if ok else res))
+
+            threading.Thread(target=_dl_bg, daemon=True).start()
+            return
+
         ref = server.store.get_file_ref(item.get("id", ""))
         if ref and "path" in ref and Path(ref["path"]).exists():
             p = Path(ref["path"])
@@ -699,14 +979,25 @@ def main(argv: list[str] | None = None) -> int:
     def refresh_status() -> None:
         if closing["done"]:
             return
-        snap = server.store.snapshot()
-        hist_len = len(snap.get("history") or [])
-        file_len = len(snap.get("files") or [])
-        state_txt = "已暂停" if snap.get("paused") else "监听中"
-        status_var.set(
-            f"{state_txt} {bind_host}:{actual_port} | 文本 {hist_len}/{MAX_HISTORY} | 文件 {file_len}/{MAX_FILES}"
-        )
-        render_records(snap, force=False)
+        cli = joined_client["instance"]
+        if cli is not None:
+            snap = cli.snapshot()
+            hist_len = len(snap.get("history") or [])
+            file_len = len(snap.get("files") or [])
+            peers = snap.get("peer_count", 1)
+            status_var.set(f"已加入 {cli.host}:{cli.port} | 在线 {peers} 台 | 文本 {hist_len} | 文件 {file_len}")
+            if snap:
+                render_records(snap, force=False)
+        else:
+            snap = server.store.snapshot()
+            hist_len = len(snap.get("history") or [])
+            file_len = len(snap.get("files") or [])
+            peers = snap.get("peer_count", 1)
+            state_txt = "已暂停" if snap.get("paused") else "主机中"
+            status_var.set(
+                f"{state_txt} {bind_host}:{actual_port} | 在线 {peers} 台 | 文本 {hist_len}/{MAX_HISTORY} | 文件 {file_len}/{MAX_FILES}"
+            )
+            render_records(snap, force=False)
         root.after(1000, refresh_status)
 
     root.protocol("WM_DELETE_WINDOW", hide_to_tray)

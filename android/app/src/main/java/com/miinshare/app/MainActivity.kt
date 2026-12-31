@@ -22,13 +22,17 @@ import android.view.Gravity
 import android.view.View
 import android.widget.Button
 import android.widget.EditText
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import com.google.zxing.BarcodeFormat
 import com.google.zxing.integration.android.IntentIntegrator
+import com.journeyapps.barcodescanner.BarcodeEncoder
+import org.json.JSONObject
 
 class MainActivity : Activity() {
     private lateinit var statusView: TextView
@@ -46,6 +50,10 @@ class MainActivity : Activity() {
     private lateinit var tabTextBtn: Button
     private lateinit var tabFileBtn: Button
     private lateinit var recordsContainer: LinearLayout
+    private lateinit var phoneHostBtn: Button
+    private lateinit var phoneHostInfoView: TextView
+    private lateinit var phoneHostQrView: ImageView
+    private lateinit var btPairBtn: Button
 
     private var activeTab: String = "text" // "text" | "files"
     private var lastRenderedVersion: Int = -1
@@ -55,6 +63,7 @@ class MainActivity : Activity() {
 
     companion object {
         private const val REQ_PICK_FILES = 202
+        private const val REQ_BT_CONNECT = 203
         private const val REPO_URL = "https://github.com/AODRAS/miinshare"
     }
 
@@ -271,11 +280,21 @@ class MainActivity : Activity() {
         }
         pairCard.addView(nearbyContainer)
 
-        pairCard.addView(primaryBtn("扫码连接电脑") { onStartQrScan() }.apply {
+        val scanAndBtRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(44)
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
             ).apply { bottomMargin = dp(8) }
+        }
+        scanAndBtRow.addView(primaryBtn("扫码连接设备") { onStartQrScan() }.apply {
+            layoutParams = LinearLayout.LayoutParams(0, dp(44), 1.2f).apply { marginEnd = dp(8) }
         })
+        btPairBtn = secondaryBtn("蓝牙接收密钥(可选)") { onBluetoothPairClick() }.apply {
+            layoutParams = LinearLayout.LayoutParams(0, dp(44), 1f)
+        }
+        scanAndBtRow.addView(btPairBtn)
+        pairCard.addView(scanAndBtRow)
 
         urlInput = EditText(this).apply {
             hint = "或手动粘贴电脑地址 http://192.168.x.x:8765/?token=..."
@@ -299,6 +318,36 @@ class MainActivity : Activity() {
         })
         pairCard.addView(pairBtns)
         root.addView(pairCard)
+
+        // 卡片 1.2：手机作为主机（手机↔手机 / 多台设备自由组合）
+        val hostCard = card()
+        hostCard.addView(TextView(this).apply {
+            text = "手机作为主机（手机↔手机 / 多台同步）"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#18202C"))
+        })
+        phoneHostInfoView = TextView(this).apply {
+            text = "开启后本机作为局域网主机，另一台手机扫码或电脑加入即可组成多设备同步房间。"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTextColor(Color.parseColor("#64748B"))
+            setPadding(0, dp(4), 0, dp(8))
+        }
+        hostCard.addView(phoneHostInfoView)
+        phoneHostQrView = ImageView(this).apply {
+            visibility = View.GONE
+            adjustViewBounds = true
+            layoutParams = LinearLayout.LayoutParams(dp(200), dp(200)).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                bottomMargin = dp(8)
+            }
+        }
+        hostCard.addView(phoneHostQrView)
+        phoneHostBtn = secondaryBtn("开启本机共享房间（做主机）") { onTogglePhoneHost() }.apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(42))
+        }
+        hostCard.addView(phoneHostBtn)
+        root.addView(hostCard)
 
         // 卡片 1.5：悬浮窗快捷球
         val floatCard = card()
@@ -671,10 +720,130 @@ class MainActivity : Activity() {
         sendTextAsync(text, clearInput = false)
     }
 
+    private fun onTogglePhoneHost() {
+        if (PhoneHostServer.isRunning) {
+            BluetoothHandshake.stopHostHandshake()
+            PhoneHostServer.stop()
+            Toast.makeText(this, "已停止手机主机房间", Toast.LENGTH_SHORT).show()
+            renderState()
+            return
+        }
+        val (ok, msg) = PhoneHostServer.start(this)
+        if (!ok) {
+            Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+            return
+        }
+        // 如已开启蓝牙且有权限，自动附带开启可选蓝牙安全握手
+        if (hasBluetoothConnectPermission() && BluetoothHandshake.isAvailable(this)) {
+            BluetoothHandshake.startHostHandshake(
+                this,
+                payloadProvider = {
+                    JSONObject()
+                        .put("app", "miinshare")
+                        .put("url", PhoneHostServer.hostUrl)
+                        .put(
+                            "pc_info",
+                            JSONObject()
+                                .put("hostname", Build.MODEL ?: "Android")
+                                .put("model", Build.MANUFACTURER ?: "")
+                                .put("display_name", PhoneHostServer.deviceDisplayName),
+                        )
+                        .put("device_type", "android")
+                },
+                onDelivered = { dev ->
+                    runOnUiThread {
+                        Toast.makeText(this, "已通过蓝牙向 $dev 发送配对密钥", Toast.LENGTH_SHORT).show()
+                    }
+                },
+            )
+        }
+        Toast.makeText(this, "手机共享房间已开启，其他手机扫码即可加入", Toast.LENGTH_SHORT).show()
+        renderState()
+    }
+
+    private fun hasBluetoothConnectPermission(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
+        } else {
+            true
+        }
+    }
+
+    private fun onBluetoothPairClick() {
+        if (!hasBluetoothConnectPermission()) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                requestPermissions(arrayOf(Manifest.permission.BLUETOOTH_CONNECT), REQ_BT_CONNECT)
+                Toast.makeText(this, "请授予蓝牙连接权限后再点一次「蓝牙接收密钥」", Toast.LENGTH_LONG).show()
+            }
+            return
+        }
+        if (!BluetoothHandshake.isAvailable(this)) {
+            Toast.makeText(this, "请先打开手机蓝牙（如对端电脑无蓝牙，请使用扫码连接）", Toast.LENGTH_LONG).show()
+            return
+        }
+        val paired = BluetoothHandshake.listPairedDevices(this)
+        if (paired.isEmpty()) {
+            Toast.makeText(this, "未找到已配对的蓝牙设备，请先在系统蓝牙设置中配对", Toast.LENGTH_LONG).show()
+            return
+        }
+        val labels = paired.map { dev ->
+            val name = try { dev.name } catch (_: SecurityException) { null }
+            "${name ?: dev.address} (${dev.address})"
+        }.toTypedArray()
+
+        AlertDialog.Builder(this)
+            .setTitle("选择已配对蓝牙设备获取密钥")
+            .setItems(labels) { dlg, which ->
+                dlg.dismiss()
+                val dev = paired[which]
+                Toast.makeText(this, "正在通过蓝牙安全握手获取端口与密钥…", Toast.LENGTH_SHORT).show()
+                Thread {
+                    val (ok, obj) = BluetoothHandshake.fetchPairingFromDevice(dev)
+                    runOnUiThread {
+                        if (!ok || obj == null) {
+                            Toast.makeText(
+                                this,
+                                "蓝牙握手失败：请确认对端已开启「蓝牙安全握手」且距离较近",
+                                Toast.LENGTH_LONG,
+                            ).show()
+                            return@runOnUiThread
+                        }
+                        val gotUrl = obj.optString("url", "")
+                        val cfg = ConfigStore.parsePairingUrl(gotUrl)
+                        if (cfg == null) {
+                            Toast.makeText(this, "蓝牙返回的配对地址无效", Toast.LENGTH_LONG).show()
+                            return@runOnUiThread
+                        }
+                        val info = obj.optJSONObject("pc_info")
+                        val devName = info?.optString("display_name")?.takeIf { it.isNotEmpty() }
+                            ?: try { dev.name } catch (_: SecurityException) { null }
+                            ?: cfg.baseUrl
+                        AlertDialog.Builder(this)
+                            .setTitle("蓝牙安全握手成功，确认连接？")
+                            .setMessage("对端设备：$devName\n局域网地址：${cfg.baseUrl}\n\n确认通过局域网连接到该设备？")
+                            .setPositiveButton("确认连接") { d, _ ->
+                                d.dismiss()
+                                applyNewPairing(cfg)
+                            }
+                            .setNegativeButton("取消", null)
+                            .show()
+                    }
+                }.start()
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
     private fun sendTextAsync(text: String, clearInput: Boolean) {
+        if (PhoneHostServer.isRunning) {
+            PhoneHostServer.publishLocalText(text)
+            if (clearInput) manualInput.setText("")
+            Toast.makeText(this, "已广播到本机同步房间", Toast.LENGTH_SHORT).show()
+            return
+        }
         val cfg = ConfigStore.load(this)
         if (cfg == null) {
-            Toast.makeText(this, "请先配对电脑", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "请先连接设备或开启本机主机", Toast.LENGTH_SHORT).show()
             return
         }
         Thread {
@@ -728,21 +897,46 @@ class MainActivity : Activity() {
         statusView.setTextColor(color)
 
         val pcInfo = SyncState.latestSnapshot?.pcInfo
-        if (SyncState.status == SyncState.Status.CONNECTED) {
-            val devLabel = pcInfo?.displayName?.takeIf { it.isNotEmpty() } ?: "已配对电脑"
-            val ep = SyncState.connectedEndpoint.removePrefix("http://").removePrefix("https://")
-            connectedDeviceView.text = "当前连接设备：$devLabel" + if (ep.isNotEmpty()) "  ($ep)" else ""
-            connectedDeviceView.setTextColor(Color.parseColor("#166534"))
-            connectedDeviceView.background = roundedBg(Color.parseColor("#DCFCE7"), Color.parseColor("#86EFAC"), 10)
-        } else if (SyncState.status == SyncState.Status.CONNECTING) {
-            val ep = SyncState.connectedEndpoint.removePrefix("http://").removePrefix("https://")
-            connectedDeviceView.text = "正在连接设备：${pcInfo?.displayName ?: ep.ifEmpty { "电脑" }}…"
-            connectedDeviceView.setTextColor(Color.parseColor("#92400E"))
-            connectedDeviceView.background = roundedBg(Color.parseColor("#FEF3C7"), Color.parseColor("#FCD34D"), 10)
+        val peerCount = SyncState.latestSnapshot?.peerCount ?: 1
+        if (PhoneHostServer.isRunning) {
+            connectedDeviceView.text = "本机主机运行中：${PhoneHostServer.deviceDisplayName} · 房间在线 ${peerCount} 台"
+            connectedDeviceView.setTextColor(Color.parseColor("#1D4ED8"))
+            connectedDeviceView.background = roundedBg(Color.parseColor("#DBEAFE"), Color.parseColor("#93C5FD"), 10)
+            phoneHostBtn.text = "停止本机共享房间"
+            phoneHostBtn.background = roundedBg(Color.parseColor("#FEE2E2"), radiusDp = 10)
+            phoneHostBtn.setTextColor(Color.parseColor("#B91C1C"))
+            phoneHostInfoView.text = "地址：${PhoneHostServer.hostUrl}\n其他手机扫码、或电脑点击「加入其他电脑/手机」输入此地址即可同步。"
+            try {
+                val bmp = BarcodeEncoder().encodeBitmap(PhoneHostServer.hostUrl, BarcodeFormat.QR_CODE, 480, 480)
+                phoneHostQrView.setImageBitmap(bmp)
+                phoneHostQrView.visibility = View.VISIBLE
+            } catch (_: Exception) {
+            }
         } else {
-            connectedDeviceView.text = "当前连接设备：未连接（发现电脑后将由本机弹窗确认）"
-            connectedDeviceView.setTextColor(Color.parseColor("#475569"))
-            connectedDeviceView.background = roundedBg(Color.WHITE, Color.parseColor("#CBD5E1"), 10)
+            phoneHostBtn.text = "开启本机共享房间（做主机）"
+            phoneHostBtn.background = roundedBg(Color.parseColor("#F8FAFC"), Color.parseColor("#CBD5E1"), 10)
+            phoneHostBtn.setTextColor(Color.parseColor("#1E293B"))
+            phoneHostInfoView.text = "开启后本机作为局域网主机，另一台手机扫码或电脑加入即可组成多设备同步房间。"
+            phoneHostQrView.visibility = View.GONE
+
+            if (SyncState.status == SyncState.Status.CONNECTED) {
+                val devLabel = pcInfo?.displayName?.takeIf { it.isNotEmpty() } ?: "已配对设备"
+                val ep = SyncState.connectedEndpoint.removePrefix("http://").removePrefix("https://")
+                connectedDeviceView.text = "当前连接设备：$devLabel" +
+                    (if (ep.isNotEmpty()) " ($ep)" else "") +
+                    " · 在线 ${peerCount} 台"
+                connectedDeviceView.setTextColor(Color.parseColor("#166534"))
+                connectedDeviceView.background = roundedBg(Color.parseColor("#DCFCE7"), Color.parseColor("#86EFAC"), 10)
+            } else if (SyncState.status == SyncState.Status.CONNECTING) {
+                val ep = SyncState.connectedEndpoint.removePrefix("http://").removePrefix("https://")
+                connectedDeviceView.text = "正在连接设备：${pcInfo?.displayName ?: ep.ifEmpty { "设备" }}…"
+                connectedDeviceView.setTextColor(Color.parseColor("#92400E"))
+                connectedDeviceView.background = roundedBg(Color.parseColor("#FEF3C7"), Color.parseColor("#FCD34D"), 10)
+            } else {
+                connectedDeviceView.text = "当前连接设备：未连接（发现设备后将由本机弹窗确认）"
+                connectedDeviceView.setTextColor(Color.parseColor("#475569"))
+                connectedDeviceView.background = roundedBg(Color.WHITE, Color.parseColor("#CBD5E1"), 10)
+            }
         }
 
         renderNearbyPcs(savedCfg)

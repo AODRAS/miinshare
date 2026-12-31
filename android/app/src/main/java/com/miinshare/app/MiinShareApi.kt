@@ -20,6 +20,8 @@ data class ClipboardEntry(
     val id: Int,
     val text: String,
     val source: String,
+    val senderId: String,
+    val senderName: String,
     val timestamp: String,
     val sizeBytes: Int,
 )
@@ -45,6 +47,7 @@ data class ClipboardSnapshot(
     val maxBytes: Int,
     val maxFileBytes: Long,
     val paused: Boolean,
+    val peerCount: Int,
     val pcInfo: PcInfo?,
     val current: ClipboardEntry?,
     val history: List<ClipboardEntry>,
@@ -107,6 +110,7 @@ object MiinShareApi {
             maxBytes = obj.optInt("max_bytes", 1048576),
             maxFileBytes = obj.optLong("max_file_bytes", 209715200L),
             paused = obj.optBoolean("paused", false),
+            peerCount = obj.optInt("peer_count", 1),
             pcInfo = pcInfo,
             current = entry,
             history = history,
@@ -120,6 +124,8 @@ object MiinShareApi {
             id = obj.optInt("id", 0),
             text = obj.optString("text", ""),
             source = obj.optString("source", "pc"),
+            senderId = obj.optString("sender_id", ""),
+            senderName = obj.optString("sender_name", ""),
             timestamp = obj.optString("timestamp", ""),
             sizeBytes = obj.optInt("size_bytes", 0),
         )
@@ -149,11 +155,19 @@ object MiinShareApi {
         }
     }
 
+    val localDeviceId: String = java.util.UUID.randomUUID().toString().replace("-", "").substring(0, 12)
+
     fun sendText(config: ServerConfig, text: String): ApiResult<ClipboardSnapshot> {
         var conn: HttpURLConnection? = null
         return try {
             SyncState.lastSentByPhoneText = text.replace("\r\n", "\n").replace("\r", "\n")
-            val payload = JSONObject().put("text", text).toString().toByteArray(Charsets.UTF_8)
+            val payload = JSONObject()
+                .put("text", text)
+                .put("sender_id", localDeviceId)
+                .put("sender_name", PhoneHostServer.deviceDisplayName)
+                .put("source", "phone")
+                .toString()
+                .toByteArray(Charsets.UTF_8)
             conn = (URL("${config.baseUrl}/api/clipboard").openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 doOutput = true
