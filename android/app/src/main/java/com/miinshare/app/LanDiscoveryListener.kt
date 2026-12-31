@@ -23,6 +23,7 @@ data class DiscoveredPc(
     val model: String,
     val displayName: String,
     val tokenFp: String,
+    val pinRequired: Boolean,
     val lastSeenMs: Long,
 ) {
     val baseUrl: String
@@ -176,6 +177,7 @@ object LanDiscoveryListener {
             if (model.isNotEmpty()) "$hostname ($model)" else hostname
         }
         val tokenFp = obj.optString("token_fp", "").trim()
+        val pinRequired = obj.optBoolean("pin_required", false)
         if (host.isEmpty() || port <= 0) return
 
         val pc = DiscoveredPc(
@@ -185,6 +187,7 @@ object LanDiscoveryListener {
             model = model,
             displayName = displayName,
             tokenFp = tokenFp,
+            pinRequired = pinRequired,
             lastSeenMs = System.currentTimeMillis(),
         )
         val key = "$host:$port"

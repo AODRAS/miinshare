@@ -51,6 +51,7 @@ class MainActivity : Activity() {
     private lateinit var tabFileBtn: Button
     private lateinit var recordsContainer: LinearLayout
     private lateinit var phoneHostBtn: Button
+    private lateinit var phoneHostPinBtn: Button
     private lateinit var phoneHostInfoView: TextView
     private lateinit var phoneHostQrView: ImageView
     private lateinit var btPairBtn: Button
@@ -343,10 +344,16 @@ class MainActivity : Activity() {
             }
         }
         hostCard.addView(phoneHostQrView)
+        val hostBtns = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         phoneHostBtn = secondaryBtn("开启本机共享房间（做主机）") { onTogglePhoneHost() }.apply {
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(42))
+            layoutParams = LinearLayout.LayoutParams(0, dp(42), 1.3f).apply { marginEnd = dp(8) }
         }
-        hostCard.addView(phoneHostBtn)
+        phoneHostPinBtn = secondaryBtn("4位密码(关)") { onToggleOrRotatePhonePin() }.apply {
+            layoutParams = LinearLayout.LayoutParams(0, dp(42), 0.9f)
+        }
+        hostBtns.addView(phoneHostBtn)
+        hostBtns.addView(phoneHostPinBtn)
+        hostCard.addView(hostBtns)
         root.addView(hostCard)
 
         // 卡片 1.5：悬浮窗快捷球
@@ -539,6 +546,54 @@ class MainActivity : Activity() {
         applyNewPairing(cfg)
     }
 
+    private fun showPinInputDialog(cfg: ServerConfig, reason: String) {
+        val pinInput = EditText(this).apply {
+            hint = "请输入主机屏幕上的 4 位数字密码"
+            inputType = InputType.TYPE_CLASS_NUMBER
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+            gravity = Gravity.CENTER
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+        }
+        AlertDialog.Builder(this)
+            .setTitle("需要 4 位加入密码")
+            .setMessage("$reason\n（连续输错 5 次将被拒绝连接，需主机换新密码）")
+            .setView(pinInput)
+            .setCancelable(false)
+            .setPositiveButton("验证并连接") { dlg, _ ->
+                val pin = pinInput.text?.toString()?.trim().orEmpty()
+                dlg.dismiss()
+                if (pin.length != 4) {
+                    Toast.makeText(this, "请输入 4 位数字密码", Toast.LENGTH_SHORT).show()
+                    showPinInputDialog(cfg, "密码必须为 4 位数字")
+                    return@setPositiveButton
+                }
+                Thread {
+                    val res = MiinShareApi.verifyPin(cfg, pin)
+                    runOnUiThread {
+                        when (res) {
+                            is ApiResult.Success -> {
+                                val updated = cfg.copy(joinPin = pin)
+                                ConfigStore.save(this, updated)
+                                SyncState.updateSnapshot(res.data)
+                                ClipboardSyncService.start(this)
+                                Toast.makeText(this, "密码验证通过，已连接", Toast.LENGTH_SHORT).show()
+                            }
+                            is ApiResult.PinError -> {
+                                Toast.makeText(this, res.message, Toast.LENGTH_LONG).show()
+                                if (!res.blocked) {
+                                    showPinInputDialog(cfg, res.message)
+                                }
+                            }
+                            is ApiResult.AuthError -> Toast.makeText(this, res.message, Toast.LENGTH_LONG).show()
+                            is ApiResult.Error -> Toast.makeText(this, res.message, Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }.start()
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
     private fun applyNewPairing(cfg: ServerConfig) {
         ConfigStore.save(this, cfg)
         urlInput.setText(cfg.fullUrl)
@@ -613,6 +668,7 @@ class MainActivity : Activity() {
                 when (res) {
                     is ApiResult.Success -> Toast.makeText(this, "已保存到 ${res.data}", Toast.LENGTH_LONG).show()
                     is ApiResult.AuthError -> Toast.makeText(this, res.message, Toast.LENGTH_LONG).show()
+                    is ApiResult.PinError -> showPinInputDialog(cfg, res.message)
                     is ApiResult.Error -> Toast.makeText(this, res.message, Toast.LENGTH_LONG).show()
                 }
             }
@@ -674,6 +730,10 @@ class MainActivity : Activity() {
                         lastErr = res.message
                         break
                     }
+                    is ApiResult.PinError -> {
+                        lastErr = res.message
+                        break
+                    }
                     is ApiResult.Error -> lastErr = res.message
                 }
             }
@@ -718,6 +778,39 @@ class MainActivity : Activity() {
             return
         }
         sendTextAsync(text, clearInput = false)
+    }
+
+    private fun onToggleOrRotatePhonePin() {
+        if (!PhoneHostServer.isRunning) {
+            Toast.makeText(this, "请先开启本机共享房间，再启用或更换 4 位加入密码", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val cur = PhoneHostServer.joinPin
+        if (cur == null) {
+            val np = PhoneHostServer.generatePin()
+            PhoneHostServer.setJoinPin(np)
+            Toast.makeText(this, "已启用 4 位加入密码：$np（错 5 次锁定该设备）", Toast.LENGTH_LONG).show()
+            renderState()
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("当前 4 位加入密码：$cur")
+            .setMessage("错误达 5 次的设备会被拒绝连接，换新密码后自动解封。")
+            .setPositiveButton("换新密码") { d, _ ->
+                d.dismiss()
+                val np = PhoneHostServer.generatePin()
+                PhoneHostServer.setJoinPin(np)
+                Toast.makeText(this, "已更换新密码：$np（已解封旧锁定设备）", Toast.LENGTH_LONG).show()
+                renderState()
+            }
+            .setNeutralButton("关闭密码") { d, _ ->
+                d.dismiss()
+                PhoneHostServer.setJoinPin(null)
+                Toast.makeText(this, "已关闭 4 位加入密码", Toast.LENGTH_SHORT).show()
+                renderState()
+            }
+            .setNegativeButton("取消", null)
+            .show()
     }
 
     private fun onTogglePhoneHost() {
@@ -856,6 +949,7 @@ class MainActivity : Activity() {
                         Toast.makeText(this, "已发送到电脑剪贴板", Toast.LENGTH_SHORT).show()
                     }
                     is ApiResult.AuthError -> Toast.makeText(this, res.message, Toast.LENGTH_LONG).show()
+                    is ApiResult.PinError -> showPinInputDialog(cfg, res.message)
                     is ApiResult.Error -> Toast.makeText(this, res.message, Toast.LENGTH_LONG).show()
                 }
             }
@@ -866,10 +960,18 @@ class MainActivity : Activity() {
         Thread {
             val res = MiinShareApi.fetchState(cfg)
             runOnUiThread {
-                if (res is ApiResult.Success) {
-                    SyncState.updateSnapshot(res.data)
-                } else if (res is ApiResult.AuthError) {
-                    SyncState.updateStatus(SyncState.Status.AUTH_ERROR)
+                when (res) {
+                    is ApiResult.Success -> SyncState.updateSnapshot(res.data)
+                    is ApiResult.AuthError -> SyncState.updateStatus(SyncState.Status.AUTH_ERROR)
+                    is ApiResult.PinError -> {
+                        ClipboardSyncService.stop(this)
+                        if (res.blocked) {
+                            Toast.makeText(this, res.message, Toast.LENGTH_LONG).show()
+                        } else {
+                            showPinInputDialog(cfg, res.message)
+                        }
+                    }
+                    is ApiResult.Error -> {}
                 }
             }
         }.start()
@@ -905,7 +1007,11 @@ class MainActivity : Activity() {
             phoneHostBtn.text = "停止本机共享房间"
             phoneHostBtn.background = roundedBg(Color.parseColor("#FEE2E2"), radiusDp = 10)
             phoneHostBtn.setTextColor(Color.parseColor("#B91C1C"))
-            phoneHostInfoView.text = "地址：${PhoneHostServer.hostUrl}\n其他手机扫码、或电脑点击「加入其他电脑/手机」输入此地址即可同步。"
+            val curPin = PhoneHostServer.joinPin
+            phoneHostPinBtn.text = if (curPin != null) "密码:$curPin" else "启用4位密码"
+            phoneHostPinBtn.setTextColor(if (curPin != null) Color.parseColor("#DC2626") else Color.parseColor("#1E293B"))
+            val pinLine = if (curPin != null) "\n4位加入密码：$curPin（错 5 次锁定，点右侧按钮换新密码）" else ""
+            phoneHostInfoView.text = "地址：${PhoneHostServer.hostUrl}$pinLine\n其他手机扫码、或电脑点击「加入其他电脑/手机」输入此地址即可同步。"
             try {
                 val bmp = BarcodeEncoder().encodeBitmap(PhoneHostServer.hostUrl, BarcodeFormat.QR_CODE, 480, 480)
                 phoneHostQrView.setImageBitmap(bmp)
@@ -916,6 +1022,8 @@ class MainActivity : Activity() {
             phoneHostBtn.text = "开启本机共享房间（做主机）"
             phoneHostBtn.background = roundedBg(Color.parseColor("#F8FAFC"), Color.parseColor("#CBD5E1"), 10)
             phoneHostBtn.setTextColor(Color.parseColor("#1E293B"))
+            phoneHostPinBtn.text = "4位密码(关)"
+            phoneHostPinBtn.setTextColor(Color.parseColor("#64748B"))
             phoneHostInfoView.text = "开启后本机作为局域网主机，另一台手机扫码或电脑加入即可组成多设备同步房间。"
             phoneHostQrView.visibility = View.GONE
 

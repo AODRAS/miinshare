@@ -51,6 +51,9 @@ class QuickSendActivity : Activity() {
                     is ApiResult.AuthError -> {
                         Toast.makeText(appCtx, result.message, Toast.LENGTH_LONG).show()
                     }
+                    is ApiResult.PinError -> {
+                        Toast.makeText(appCtx, result.message, Toast.LENGTH_LONG).show()
+                    }
                     is ApiResult.Error -> {
                         Toast.makeText(appCtx, result.message, Toast.LENGTH_LONG).show()
                     }

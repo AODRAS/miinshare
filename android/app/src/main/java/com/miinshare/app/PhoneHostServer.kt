@@ -41,6 +41,10 @@ object PhoneHostServer {
     private const val MAX_TEXT_BYTES = 1024 * 1024
     private const val MAX_FILE_BYTES = 200L * 1024 * 1024
     private const val DISCOVERY_UDP_PORT = 45876
+    private const val PORT_RANGE_MIN = 20000
+    private const val PORT_RANGE_MAX = 59999
+    private const val MAX_PIN_FAILURES = 5
+    private val RESERVED_PORTS = setOf(20000, 22222, 25565, 27015, 27017, 30000, 32400, 33060, 40000, 45876, 50000)
 
     private val running = AtomicBoolean(false)
     private var serverSocket: ServerSocket? = null
@@ -58,6 +62,49 @@ object PhoneHostServer {
     @Volatile
     var token: String = ""
         private set
+
+    @Volatile
+    var joinPin: String? = null
+        private set
+
+    private val pinFailures = HashMap<String, Int>()
+    private val blockedIps = HashSet<String>()
+
+    fun generatePin(): String = "%04d".format(SecureRandom().nextInt(10000))
+
+    fun setJoinPin(pin: String?) {
+        synchronized(lock) {
+            joinPin = pin
+            pinFailures.clear()
+            blockedIps.clear()
+        }
+        SyncState.notifyDiscoveryChanged()
+    }
+
+    private fun checkPinAccess(clientIp: String, providedPin: String): Triple<Boolean, Int, String> {
+        synchronized(lock) {
+            val expected = joinPin ?: return Triple(true, 0, "")
+            if (blockedIps.contains(clientIp)) {
+                return Triple(false, 0, "加入密码错误次数超过上限，该设备已被拒绝连接，请主机更换新密码后重试")
+            }
+            if (providedPin.isNotEmpty() && providedPin == expected) {
+                pinFailures.remove(clientIp)
+                return Triple(true, MAX_PIN_FAILURES, "")
+            }
+            if (providedPin.isEmpty()) {
+                val rem = (MAX_PIN_FAILURES - (pinFailures[clientIp] ?: 0)).coerceAtLeast(0)
+                return Triple(false, rem, "主机已启用 4 位加入密码，请输入密码")
+            }
+            val fails = (pinFailures[clientIp] ?: 0) + 1
+            pinFailures[clientIp] = fails
+            if (fails >= MAX_PIN_FAILURES) {
+                blockedIps.add(clientIp)
+                return Triple(false, 0, "加入密码错误次数达到 5 次，该设备已被拒绝连接，请主机更换新密码后重试")
+            }
+            val rem = MAX_PIN_FAILURES - fails
+            return Triple(false, rem, "加入密码错误，还可尝试 $rem 次")
+        }
+    }
 
     val hostUrl: String
         get() = if (hostIp.isNotEmpty() && hostPort > 0 && token.isNotEmpty()) {
@@ -110,24 +157,34 @@ object PhoneHostServer {
         }
     }
 
-    fun start(context: Context, preferredPort: Int = 8765): Pair<Boolean, String> {
+    fun start(context: Context, enableJoinPin: Boolean = false): Pair<Boolean, String> {
         if (running.get()) return Pair(true, hostUrl)
         val lanIp = detectLanIpv4() ?: return Pair(false, "未检测到局域网 Wi-Fi IP，请先连接 Wi-Fi")
 
+        val rng = SecureRandom()
         var bound: ServerSocket? = null
-        for (p in preferredPort..(preferredPort + 20)) {
+        for (attempt in 0 until 50) {
+            val candidate = PORT_RANGE_MIN + rng.nextInt(PORT_RANGE_MAX - PORT_RANGE_MIN + 1)
+            if (RESERVED_PORTS.contains(candidate)) continue
             try {
-                bound = ServerSocket(p, 32, InetAddress.getByName(lanIp))
+                bound = ServerSocket(candidate, 32, InetAddress.getByName(lanIp))
                 break
             } catch (_: Exception) {
             }
         }
-        if (bound == null) return Pair(false, "无法绑定局域网端口")
+        if (bound == null) {
+            try {
+                bound = ServerSocket(0, 32, InetAddress.getByName(lanIp))
+            } catch (_: Exception) {
+            }
+        }
+        if (bound == null) return Pair(false, "无法绑定局域网随机端口")
 
         serverSocket = bound
         hostIp = lanIp
         hostPort = bound.localPort
         token = randomUrlSafe(24)
+        setJoinPin(if (enableJoinPin) generatePin() else null)
         running.set(true)
 
         val appCtx = context.applicationContext
@@ -285,6 +342,40 @@ object PhoneHostServer {
             if (providedToken != token) {
                 sendJson(out, 403, JSONObject().put("error", "无权访问：令牌无效 (403)"))
                 return
+            }
+
+            val clientIp = socket.inetAddress?.hostAddress ?: "unknown"
+            val providedPin = (headers["x-miinshare-pin"] ?: queryMap["pin"] ?: "").trim()
+
+            if (method == "POST" && path == "/api/verify-pin") {
+                val contentLen = headers["content-length"]?.toIntOrNull() ?: 0
+                var bodyPin = providedPin
+                if (bodyPin.isEmpty() && contentLen in 1..1024) {
+                    val b = readExact(input, contentLen)
+                    if (b != null) {
+                        try {
+                            bodyPin = JSONObject(String(b, Charsets.UTF_8)).optString("pin", "").trim()
+                        } catch (_: Exception) {
+                        }
+                    }
+                }
+                val (ok, rem, msg) = checkPinAccess(clientIp, bodyPin)
+                if (!ok) {
+                    val st = if (rem == 0 && msg.contains("拒绝连接")) 429 else 401
+                    sendJson(out, st, JSONObject().put("ok", false).put("error", msg).put("remaining_attempts", rem))
+                } else {
+                    sendJson(out, 200, JSONObject().put("ok", true).put("state", buildSnapshotJson()))
+                }
+                return
+            }
+
+            if (path.startsWith("/api/")) {
+                val (pinOk, rem, msg) = checkPinAccess(clientIp, providedPin)
+                if (!pinOk) {
+                    val st = if (rem == 0 && msg.contains("拒绝连接")) 429 else 401
+                    sendJson(out, st, JSONObject().put("error", msg).put("pin_required", true).put("remaining_attempts", rem))
+                    return
+                }
             }
 
             when {
@@ -464,6 +555,7 @@ object PhoneHostServer {
                     .put("model", Build.MANUFACTURER ?: "")
                     .put("display_name", deviceDisplayName)
                     .put("device_type", "android")
+                    .put("pin_required", joinPin != null)
                     .put("token_fp", LanDiscoveryListener.tokenFingerprint(token))
                     .toString()
                     .toByteArray(Charsets.UTF_8)

@@ -17,7 +17,8 @@
    - **LAN Auto-Discovery & Device Identity**: Broadcasts a token-free UDP discovery beacon on port `45876` (containing host/port, PC hostname & hardware model, and a short SHA-256 token fingerprint — never the plaintext token) and displays the PC name/model on the desktop window for visual verification.
    - **Optional Remember Pairing Token**: Defaults to a fresh random one-time token per launch (`403` on invalid/missing token). Check **Remember pairing token** to keep the same token across restarts — clipboard content is **never** written to disk.
    - **Live Sync History Panel (100 Items)**: Desktop window includes a live 100-item history panel for both text clipboard sync and file/screenshot transfers (in-memory only, cleared on exit).
-   - **PC ↔ PC & Multi-Device Sync**: Windows can run as a Host or click **Join Other PC/Phone…** to join another Windows PC or an Android Phone Host, syncing clipboard & files across any number of connected devices with per-device echo prevention (`sender_id`).
+   - **Random High Port & Optional 4-Digit Join PIN**: Automatically picks a free random port in `20000–59999` (avoiding occupied and common ports like `8000`/`8080`). Hosts (both PC and Android) can optionally enable a random 4-digit join PIN — after **5 wrong attempts**, that device is blocked until the host rotates to a new PIN.
+   - **PC ↔ PC & Multi-Device Sync**: Windows runs as a **multi-device sync host** by default (accepting multiple phones, PCs, and browsers simultaneously), or click **Join Other PC/Phone…** to join another Windows PC or an Android Phone Host.
    - **Optional Bluetooth RFCOMM Handshake**: PCs with Bluetooth can enable **Bluetooth Secure Handshake** to exchange the LAN port & one-time token over encrypted near-field Bluetooth before switching to high-speed Wi-Fi LAN (gracefully disabled on PCs without Bluetooth).
    - **PWA & Web Share Target**: Add the web page to your phone's home screen and share text directly from other apps via the system Share sheet.
 2. **Android Companion App (`android/`, `miinshare-android-v*.apk`)**
@@ -56,7 +57,8 @@
 
 #### Optional CLI Flags (`server.py` and `gui_app.py`)
 ```powershell
---port 8765                # Listening port (default: 8765)
+--port 0                   # Listening port (default: 0 = random free port in 20000-59999)
+--join-pin                 # Enable random 4-digit join PIN (blocks device after 5 wrong tries)
 --host 192.168.1.100       # Bind to a specific LAN IP
 --max-bytes 1048576        # Max UTF-8 bytes per text item (default: 1 MB)
 --max-file-bytes 209715200 # Max bytes per shared/uploaded file (default: 200 MB)
@@ -102,7 +104,8 @@ New-NetFirewallRule -DisplayName "miinshare-8765" -Direction Inbound -Protocol T
    - **局域网自动发现与本机身份展示**：通过 UDP `45876` 广播不含明文令牌的发现信标（含 IP/端口、电脑主机名与硬件型号、令牌短指纹），并在电脑窗口顶部显式展示本机名称与型号，便于手机端逐字核对。
    - **可选「记住配对令牌」**：默认每次启动生成随机一次性令牌（无/错令牌一律返回 `403`）；勾选「记住配对令牌」后重启免重扫码，**剪贴板正文永不落盘**。
    - **实时同步与互传记录面板（100 条）**：电脑桌面窗口右侧内置最近 100 条剪贴板文本与 100 条文件/截图互传记录，支持一键重写入剪贴板或定位文件（仅内存保存，退出清空）。
-   - **电脑↔电脑与多台自由组网**：Windows 既可作为主机，也可点击 **「加入其他电脑/手机…」** 加入另一台电脑或安卓手机主机，实现不限设备类型的多台同步（按设备 ID 精准防回声）。
+   - **随机高位空闲端口 & 可选 4 位加入密码**：默认自动在 `20000–59999` 挑选当前未被占用的随机端口（自动避开 `8000`/`8080` 等常用端口）。PC 主机与安卓主机均支持可选开启 4 位随机数字加入密码——同一设备**连续输错 5 次直接拒绝连接**，需主机点击「换新密码」后方可重新接入。
+   - **电脑多设备主机与自由组网**：Windows 默认即为 **多设备同步主机**（可同时接入多台手机、多台电脑与浏览器），也可点击 **「加入其他电脑/手机…」** 加入另一台电脑或安卓主机（按设备 ID 精准防回声）。
    - **可选蓝牙近场安全握手**：具备蓝牙的电脑可开启 **「蓝牙安全握手」**，通过近场加密蓝牙传输局域网端口与一次性密钥，握手后再走高速 Wi-Fi 传输（无蓝牙电脑自动禁用该按钮，不影响正常使用）。
    - **PWA + 系统分享（Web Share Target）**：手机浏览器可「添加到主屏幕」，并在其他 App 中通过系统「分享」发送文本到电脑。
 2. **安卓轻量伴生 App（`android/`，`miinshare-android-v*.apk`）**
@@ -141,7 +144,8 @@ New-NetFirewallRule -DisplayName "miinshare-8765" -Direction Inbound -Protocol T
 
 #### 常用命令行参数（`server.py` 与 `gui_app.py` 均支持）
 ```powershell
---port 8765                # 监听端口（默认 8765）
+--port 0                   # 监听端口（默认 0，在 20000-59999 自动选空闲随机端口）
+--join-pin                 # 启用 4 位随机数字加入密码（错 5 次拒绝该设备，需换新密码）
 --host 192.168.1.100       # 手动指定局域网 IP
 --max-bytes 1048576        # 单条文本上限（UTF-8 字节，默认 1 MB）
 --max-file-bytes 209715200 # 单文件上限（字节，默认 200 MB）

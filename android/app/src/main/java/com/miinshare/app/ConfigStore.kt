@@ -6,6 +6,7 @@ import android.net.Uri
 data class ServerConfig(
     val baseUrl: String,
     val token: String,
+    val joinPin: String = "",
 ) {
     val fullUrl: String
         get() = "$baseUrl/?token=$token"
@@ -15,6 +16,7 @@ object ConfigStore {
     private const val PREF_NAME = "miinshare_pairing"
     private const val KEY_BASE_URL = "base_url"
     private const val KEY_TOKEN = "token"
+    private const val KEY_JOIN_PIN = "join_pin"
     private const val KEY_FLOATING_ENABLED = "floating_enabled"
 
     fun isFloatingEnabled(context: Context): Boolean {
@@ -33,8 +35,9 @@ object ConfigStore {
         val prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
         val baseUrl = prefs.getString(KEY_BASE_URL, null)?.trim()
         val token = prefs.getString(KEY_TOKEN, null)?.trim()
+        val joinPin = prefs.getString(KEY_JOIN_PIN, "")?.trim() ?: ""
         if (baseUrl.isNullOrEmpty() || token.isNullOrEmpty()) return null
-        return ServerConfig(baseUrl, token)
+        return ServerConfig(baseUrl, token, joinPin)
     }
 
     fun save(context: Context, config: ServerConfig) {
@@ -42,6 +45,7 @@ object ConfigStore {
             .edit()
             .putString(KEY_BASE_URL, config.baseUrl)
             .putString(KEY_TOKEN, config.token)
+            .putString(KEY_JOIN_PIN, config.joinPin)
             .apply()
     }
 
@@ -68,6 +72,7 @@ object ConfigStore {
             return null
         }
         val portPart = if (uri.port != -1) ":${uri.port}" else ""
-        return ServerConfig(baseUrl = "$scheme://$host$portPart", token = token)
+        val pin = uri.getQueryParameter("pin")?.trim() ?: ""
+        return ServerConfig(baseUrl = "$scheme://$host$portPart", token = token, joinPin = pin)
     }
 }

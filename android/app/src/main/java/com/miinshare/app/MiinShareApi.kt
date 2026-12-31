@@ -58,6 +58,7 @@ data class ClipboardSnapshot(
 sealed class ApiResult<out T> {
     data class Success<T>(val data: T) : ApiResult<T>()
     data class AuthError(val message: String) : ApiResult<Nothing>()
+    data class PinError(val message: String, val blocked: Boolean) : ApiResult<Nothing>()
     data class Error(val message: String) : ApiResult<Nothing>()
 }
 
@@ -139,17 +140,60 @@ object MiinShareApi {
                 connectTimeout = 4000
                 readTimeout = 4000
                 setRequestProperty("X-MiinShare-Token", config.token)
+                if (config.joinPin.isNotEmpty()) setRequestProperty("X-MiinShare-Pin", config.joinPin)
             }
             val code = conn.responseCode
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
             val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
             when (code) {
                 200 -> ApiResult.Success(parseSnapshot(body))
+                401, 429 -> ApiResult.PinError(
+                    extractError(body, "主机已启用 4 位加入密码，请输入密码"),
+                    blocked = code == 429,
+                )
                 403 -> ApiResult.AuthError("访问令牌无效或电脑端已重启，请重新配对")
                 else -> ApiResult.Error(extractError(body, "请求失败 (HTTP $code)"))
             }
         } catch (e: Exception) {
             ApiResult.Error("无法连接电脑：${e.message ?: "网络异常"}")
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    fun verifyPin(config: ServerConfig, pin: String): ApiResult<ClipboardSnapshot> {
+        var conn: HttpURLConnection? = null
+        return try {
+            val payload = JSONObject().put("pin", pin).toString().toByteArray(Charsets.UTF_8)
+            conn = (URL("${config.baseUrl}/api/verify-pin").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                doOutput = true
+                connectTimeout = 5000
+                readTimeout = 5000
+                setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                setRequestProperty("X-MiinShare-Token", config.token)
+                setRequestProperty("X-MiinShare-Pin", pin)
+                setFixedLengthStreamingMode(payload.size)
+            }
+            conn.outputStream.use { it.write(payload) }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
+            when (code) {
+                200 -> {
+                    val obj = JSONObject(body)
+                    val st = obj.optJSONObject("state")?.toString() ?: body
+                    ApiResult.Success(parseSnapshot(st))
+                }
+                401, 429 -> ApiResult.PinError(
+                    extractError(body, "加入密码错误"),
+                    blocked = code == 429,
+                )
+                403 -> ApiResult.AuthError("访问令牌无效或主机已重置")
+                else -> ApiResult.Error(extractError(body, "验证失败 (HTTP $code)"))
+            }
+        } catch (e: Exception) {
+            ApiResult.Error("无法连接主机：${e.message ?: "网络异常"}")
         } finally {
             conn?.disconnect()
         }
@@ -175,6 +219,7 @@ object MiinShareApi {
                 readTimeout = 5000
                 setRequestProperty("Content-Type", "application/json; charset=utf-8")
                 setRequestProperty("X-MiinShare-Token", config.token)
+                if (config.joinPin.isNotEmpty()) setRequestProperty("X-MiinShare-Pin", config.joinPin)
                 setFixedLengthStreamingMode(payload.size)
             }
             conn.outputStream.use { it.write(payload) }
@@ -244,6 +289,7 @@ object MiinShareApi {
                 readTimeout = 60000
                 setRequestProperty("Content-Type", mime)
                 setRequestProperty("X-MiinShare-Token", config.token)
+                if (config.joinPin.isNotEmpty()) setRequestProperty("X-MiinShare-Pin", config.joinPin)
                 setRequestProperty("X-File-Name", encodedName)
                 setFixedLengthStreamingMode(fileSize)
             }
@@ -291,6 +337,7 @@ object MiinShareApi {
                 connectTimeout = 8000
                 readTimeout = 60000
                 setRequestProperty("X-MiinShare-Token", config.token)
+                if (config.joinPin.isNotEmpty()) setRequestProperty("X-MiinShare-Pin", config.joinPin)
             }
             val code = conn.responseCode
             if (code == 403) {
@@ -363,7 +410,8 @@ object MiinShareApi {
         var conn: HttpURLConnection? = null
         try {
             val encodedToken = URLEncoder.encode(config.token, "UTF-8")
-            conn = (URL("${config.baseUrl}/api/events?token=$encodedToken").openConnection() as HttpURLConnection).apply {
+            val pinParam = if (config.joinPin.isNotEmpty()) "&pin=${URLEncoder.encode(config.joinPin, "UTF-8")}" else ""
+            conn = (URL("${config.baseUrl}/api/events?token=$encodedToken$pinParam").openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 connectTimeout = 5000
                 readTimeout = 35000
@@ -371,7 +419,7 @@ object MiinShareApi {
                 setRequestProperty("Cache-Control", "no-cache")
             }
             val code = conn.responseCode
-            if (code == 403) {
+            if (code == 403 || code == 401 || code == 429) {
                 return true
             }
             if (code != 200) {

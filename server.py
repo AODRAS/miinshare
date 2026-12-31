@@ -33,9 +33,16 @@ from clipboard_win import (
 )
 from qrcode_ansi import render_qr_terminal
 
-APP_VERSION = "0.7.0"
+APP_VERSION = "0.8.0"
 REPO_URL = "https://github.com/AODRAS/miinshare"
-DEFAULT_PORT = 8765
+DEFAULT_PORT = 0  # 0 表示自动挑选未被占用的高位随机端口 (20000-59999)
+PORT_RANGE_MIN = 20000
+PORT_RANGE_MAX = 59999
+RESERVED_COMMON_PORTS = {
+    20000, 22222, 25565, 27015, 27017, 28017, 30000, 32400, 33060,
+    40000, 45876, 50000, 51413, 54320, 55555,
+}
+MAX_PIN_FAILURES = 5
 DEFAULT_MAX_BYTES = 1024 * 1024  # 1 MB 文本上限
 DEFAULT_MAX_FILE_BYTES = 200 * 1024 * 1024  # 200 MB 单文件上限
 DEFAULT_POLL_INTERVAL = 1.0
@@ -146,6 +153,26 @@ def unique_target_path(directory: Path, filename: str) -> Path:
         if not alt.exists():
             return alt
         idx += 1
+
+
+def generate_join_pin() -> str:
+    """随机生成 4 位数字加入密码（0000-9999）。"""
+    return f"{secrets.randbelow(10000):04d}"
+
+
+def pick_random_free_port(bind_host: str) -> int:
+    """在 20000-59999 之间随机挑选一个当前未被占用的空闲端口，自动避开常用端口。"""
+    for _ in range(50):
+        candidate = PORT_RANGE_MIN + secrets.randbelow(PORT_RANGE_MAX - PORT_RANGE_MIN + 1)
+        if candidate in RESERVED_COMMON_PORTS:
+            continue
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            try:
+                s.bind((bind_host, candidate))
+                return candidate
+            except OSError:
+                continue
+    return 0
 
 
 def _now_iso() -> str:
@@ -587,12 +614,60 @@ class MiinShareServer(ThreadingHTTPServer):
         token: str,
         store: ClipboardStore,
         index_html: bytes,
+        join_pin: str | None = None,
     ) -> None:
         self.token = token
         self.store = store
         self.index_html = index_html
         self.stop_event = threading.Event()
+        self._pin_lock = threading.Lock()
+        self._join_pin: str | None = join_pin
+        self._pin_failures: dict[str, int] = {}
+        self._blocked_ips: set[str] = set()
         super().__init__(server_address, MiinShareHandler)
+
+    @property
+    def join_pin(self) -> str | None:
+        with self._pin_lock:
+            return self._join_pin
+
+    def set_join_pin(self, pin: str | None) -> None:
+        """启用、更换或关闭 4 位加入密码；更换/开启新密码时自动解封全部旧拦截设备。"""
+        with self._pin_lock:
+            self._join_pin = pin
+            self._pin_failures.clear()
+            self._blocked_ips.clear()
+        if pin:
+            _log("已启用/更换 4 位加入密码（旧拦截记录已重置）")
+        else:
+            _log("已关闭 4 位加入密码")
+
+    def blocked_client_count(self) -> int:
+        with self._pin_lock:
+            return len(self._blocked_ips)
+
+    def check_pin_access(self, client_ip: str, provided_pin: str) -> tuple[bool, int, str]:
+        """校验 4 位加入密码。连续错误达 5 次直接锁定该设备直到主机换新密码。"""
+        with self._pin_lock:
+            expected = self._join_pin
+            if not expected:
+                return True, 0, ""
+            if client_ip in self._blocked_ips:
+                return False, 0, "加入密码错误次数超过上限，该设备已被拒绝连接，请主机更换新密码后重试"
+            if provided_pin and hmac.compare_digest(provided_pin, expected):
+                self._pin_failures.pop(client_ip, None)
+                return True, MAX_PIN_FAILURES, ""
+            if not provided_pin:
+                remaining = max(0, MAX_PIN_FAILURES - self._pin_failures.get(client_ip, 0))
+                return False, remaining, "主机已启用 4 位加入密码，请输入加入密码"
+            fails = self._pin_failures.get(client_ip, 0) + 1
+            self._pin_failures[client_ip] = fails
+            if fails >= MAX_PIN_FAILURES:
+                self._blocked_ips.add(client_ip)
+                _log(f"设备 {client_ip} 加入密码连续输错 {fails} 次，已拒绝连接（需主机换新密码）")
+                return False, 0, "加入密码错误次数达到 5 次，该设备已被拒绝连接，请主机更换新密码后重试"
+            remaining = MAX_PIN_FAILURES - fails
+            return False, remaining, f"加入密码错误，还可尝试 {remaining} 次"
 
 
 class MiinShareHandler(BaseHTTPRequestHandler):
@@ -614,7 +689,16 @@ class MiinShareHandler(BaseHTTPRequestHandler):
         vals = qs.get("token")
         return vals[0].strip() if vals else ""
 
-    def _check_auth(self) -> bool:
+    def _extract_pin(self) -> str:
+        header_pin = self.headers.get("X-MiinShare-Pin", "").strip()
+        if header_pin:
+            return header_pin
+        parsed = urlparse(self.path)
+        qs = parse_qs(parsed.query, keep_blank_values=False)
+        vals = qs.get("pin")
+        return vals[0].strip() if vals else ""
+
+    def _check_auth(self, require_pin: bool = True) -> bool:
         provided = self._extract_token()
         expected = self.server.token  # type: ignore[attr-defined]
         if not provided or not hmac.compare_digest(provided, expected):
@@ -623,6 +707,21 @@ class MiinShareHandler(BaseHTTPRequestHandler):
                 {"error": "无权访问：缺少或错误的访问令牌 (403)"},
             )
             return False
+        if require_pin:
+            client_ip = self.client_address[0]
+            ok, remaining, msg = self.server.check_pin_access(client_ip, self._extract_pin())  # type: ignore[attr-defined]
+            if not ok:
+                status = HTTPStatus.TOO_MANY_REQUESTS if remaining == 0 and "拒绝连接" in msg else HTTPStatus.UNAUTHORIZED
+                self._send_json(
+                    status,
+                    {
+                        "error": msg,
+                        "pin_required": True,
+                        "blocked": remaining == 0 and "拒绝连接" in msg,
+                        "remaining_attempts": remaining,
+                    },
+                )
+                return False
         return True
 
     def _send_bytes(
@@ -655,10 +754,10 @@ class MiinShareHandler(BaseHTTPRequestHandler):
             self._send_bytes(HTTPStatus.OK, SW_JS, "application/javascript; charset=utf-8")
             return
 
-        if not self._check_auth():
-            return
-
         if path == "/" or path == "/index.html":
+            # 首页 HTML 仅校验 token，若开启 4 位密码则由页面弹出密码输入框再鉴权 API
+            if not self._check_auth(require_pin=False):
+                return
             self._send_bytes(
                 HTTPStatus.OK,
                 self.server.index_html,  # type: ignore[attr-defined]
@@ -667,6 +766,8 @@ class MiinShareHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/manifest.webmanifest":
+            if not self._check_auth(require_pin=False):
+                return
             token = self.server.token  # type: ignore[attr-defined]
             manifest = {
                 "name": "miinshare 局域网剪贴板",
@@ -699,6 +800,8 @@ class MiinShareHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/share":
+            if not self._check_auth(require_pin=False):
+                return
             qs = parse_qs(parsed.query, keep_blank_values=False)
             parts: list[str] = []
             for key in ("text", "url"):
@@ -716,6 +819,9 @@ class MiinShareHandler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", "0")
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
+            return
+
+        if not self._check_auth(require_pin=True):
             return
 
         if path == "/api/state":
@@ -736,10 +842,38 @@ class MiinShareHandler(BaseHTTPRequestHandler):
         self._send_json(HTTPStatus.NOT_FOUND, {"error": "接口不存在"})
 
     def do_POST(self) -> None:
-        if not self._check_auth():
+        parsed = urlparse(self.path)
+        if parsed.path == "/api/verify-pin":
+            if not self._check_auth(require_pin=False):
+                return
+            raw_len = int(self.headers.get("Content-Length") or "0")
+            pin = self._extract_pin()
+            if not pin and 0 < raw_len <= 1024:
+                try:
+                    obj = json.loads(self.rfile.read(raw_len).decode("utf-8"))
+                    pin = str(obj.get("pin") or "").strip()
+                except Exception:
+                    pass
+            ok, remaining, msg = self.server.check_pin_access(self.client_address[0], pin)  # type: ignore[attr-defined]
+            if not ok:
+                status = HTTPStatus.TOO_MANY_REQUESTS if remaining == 0 and "拒绝连接" in msg else HTTPStatus.UNAUTHORIZED
+                self._send_json(
+                    status,
+                    {
+                        "ok": False,
+                        "error": msg,
+                        "pin_required": True,
+                        "blocked": remaining == 0 and "拒绝连接" in msg,
+                        "remaining_attempts": remaining,
+                    },
+                )
+                return
+            self._send_json(HTTPStatus.OK, {"ok": True, "state": self.server.store.snapshot()})  # type: ignore[attr-defined]
             return
 
-        parsed = urlparse(self.path)
+        if not self._check_auth(require_pin=True):
+            return
+
         if parsed.path == "/api/clear":
             snapshot = self.server.store.clear_history()  # type: ignore[attr-defined]
             self._send_json(HTTPStatus.OK, snapshot)
@@ -1044,6 +1178,7 @@ def _discovery_broadcast_loop(
                     "model": pc_info["model"],
                     "display_name": pc_info["display_name"],
                     "device_type": "pc",
+                    "pin_required": bool(server.join_pin),
                     "token_fp": token_fingerprint(server.token),
                 },
                 ensure_ascii=False,
@@ -1108,7 +1243,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--port",
         type=int,
         default=DEFAULT_PORT,
-        help=f"监听端口（默认 {DEFAULT_PORT}）",
+        help="监听端口（默认 0，自动在 20000-59999 挑选未被占用的随机端口）",
+    )
+    parser.add_argument(
+        "--join-pin",
+        action="store_true",
+        help="启用 4 位随机数字加入密码（错误 5 次锁定该设备，需换新密码）",
     )
     parser.add_argument(
         "--max-bytes",
@@ -1160,6 +1300,7 @@ def start_background_server(
     poll_interval: float = DEFAULT_POLL_INTERVAL,
     auto_fallback_port: bool = False,
     remember_token: bool | None = None,
+    enable_join_pin: bool = False,
 ) -> tuple[MiinShareServer, str, str, int, list[str], bool]:
     """启动后台 HTTP 服务与剪贴板轮询线程，供 CLI 与 GUI 复用。"""
     if max_bytes <= 0:
@@ -1201,15 +1342,26 @@ def start_background_server(
     except ClipboardError as exc:
         _log(f"初始化读取剪贴板失败（稍后继续轮询）：{exc}")
 
+    initial_pin = generate_join_pin() if enable_join_pin else None
     server: MiinShareServer | None = None
     last_err: OSError | None = None
-    ports_to_try = [port]
-    if auto_fallback_port and port > 0:
-        ports_to_try.extend(range(port + 1, port + 21))
+    if port == 0:
+        chosen = pick_random_free_port(bind_host)
+        ports_to_try = [chosen, 0] if chosen > 0 else [0]
+    else:
+        ports_to_try = [port]
+        if auto_fallback_port:
+            ports_to_try.extend(range(port + 1, port + 21))
 
     for candidate_port in ports_to_try:
         try:
-            server = MiinShareServer((bind_host, candidate_port), token, store, index_html)
+            server = MiinShareServer(
+                (bind_host, candidate_port),
+                token,
+                store,
+                index_html,
+                join_pin=initial_pin,
+            )
             break
         except OSError as exc:
             last_err = exc
@@ -1279,6 +1431,7 @@ def main(argv: list[str] | None = None) -> int:
             poll_interval=args.poll_interval,
             auto_fallback_port=False,
             remember_token=True if args.remember_token else None,
+            enable_join_pin=bool(args.join_pin),
         )
     except (ValueError, FileNotFoundError, OSError) as exc:
         print(f"错误：{exc}", file=sys.stderr)
@@ -1287,6 +1440,8 @@ def main(argv: list[str] | None = None) -> int:
     print("=" * 56, flush=True)
     print(f"miinshare v{APP_VERSION} 局域网剪贴板与文件快传已启动", flush=True)
     print(f"本机设备：{server.store.pc_info['display_name']}", flush=True)
+    if server.join_pin:
+        print(f"4 位加入密码：{server.join_pin}（错误 5 次锁定该设备）", flush=True)
     print(f"访问地址：{url}", flush=True)
     print(
         f"监听地址：{bind_host}:{actual_port} | 文本上限：{args.max_bytes} 字节 | 单文件上限：{args.max_file_bytes // (1024 * 1024)} MB",

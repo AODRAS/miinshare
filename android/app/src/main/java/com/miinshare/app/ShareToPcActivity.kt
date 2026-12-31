@@ -33,6 +33,10 @@ class ShareToPcActivity : Activity() {
                             lastErr = res.message
                             break
                         }
+                        is ApiResult.PinError -> {
+                            lastErr = res.message
+                            break
+                        }
                         is ApiResult.Error -> lastErr = res.message
                     }
                 }
@@ -67,6 +71,7 @@ class ShareToPcActivity : Activity() {
                         Toast.makeText(appCtx, "已分享到电脑剪贴板", Toast.LENGTH_SHORT).show()
                     }
                     is ApiResult.AuthError -> Toast.makeText(appCtx, result.message, Toast.LENGTH_LONG).show()
+                    is ApiResult.PinError -> Toast.makeText(appCtx, result.message, Toast.LENGTH_LONG).show()
                     is ApiResult.Error -> Toast.makeText(appCtx, result.message, Toast.LENGTH_LONG).show()
                 }
             }

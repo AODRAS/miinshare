@@ -143,6 +143,7 @@ class MiinSharePcClient:
         host: str,
         port: int,
         token: str,
+        join_pin: str = "",
         download_dir: Path | None = None,
         poll_interval: float = 1.0,
         on_state: Callable[[dict[str, Any]], None] | None = None,
@@ -151,6 +152,7 @@ class MiinSharePcClient:
         self.host = host
         self.port = port
         self.token = token
+        self.join_pin = (join_pin or "").strip()
         self.download_dir = download_dir or get_default_download_dir()
         self.poll_interval = poll_interval
         self.on_state = on_state
@@ -210,17 +212,15 @@ class MiinSharePcClient:
         ).encode("utf-8")
         conn = http.client.HTTPConnection(self.host, self.port, timeout=6.0)
         try:
-            conn.request(
-                "POST",
-                "/api/clipboard",
-                body=body,
-                headers={
-                    "Content-Type": "application/json; charset=utf-8",
-                    "X-MiinShare-Token": self.token,
-                    "X-Device-Id": self.client_id,
-                    "X-Device-Name": quote(self.pc_info["display_name"], safe=""),
-                },
-            )
+            headers = {
+                "Content-Type": "application/json; charset=utf-8",
+                "X-MiinShare-Token": self.token,
+                "X-Device-Id": self.client_id,
+                "X-Device-Name": quote(self.pc_info["display_name"], safe=""),
+            }
+            if self.join_pin:
+                headers["X-MiinShare-Pin"] = self.join_pin
+            conn.request("POST", "/api/clipboard", body=body, headers=headers)
             resp = conn.getresponse()
             raw = resp.read()
             if resp.status == 200:
@@ -249,6 +249,8 @@ class MiinSharePcClient:
         try:
             conn.putrequest("POST", "/api/files")
             conn.putheader("X-MiinShare-Token", self.token)
+            if self.join_pin:
+                conn.putheader("X-MiinShare-Pin", self.join_pin)
             conn.putheader("X-File-Name", quote(path.name, safe=""))
             conn.putheader("Content-Type", mime)
             conn.putheader("Content-Length", str(size))
@@ -275,10 +277,13 @@ class MiinSharePcClient:
     def download_file(self, file_id: str, filename: str) -> tuple[bool, str]:
         conn = http.client.HTTPConnection(self.host, self.port, timeout=60.0)
         try:
+            hdrs = {"X-MiinShare-Token": self.token}
+            if self.join_pin:
+                hdrs["X-MiinShare-Pin"] = self.join_pin
             conn.request(
                 "GET",
                 f"/api/files/{quote(file_id, safe='')}",
-                headers={"X-MiinShare-Token": self.token},
+                headers=hdrs,
             )
             resp = conn.getresponse()
             if resp.status != 200:
@@ -342,14 +347,25 @@ class MiinSharePcClient:
             try:
                 self._emit_status(f"正在连接 {self.host}:{self.port}…")
                 conn = http.client.HTTPConnection(self.host, self.port, timeout=35.0)
+                qs = f"token={quote(self.token, safe='')}"
+                if self.join_pin:
+                    qs += f"&pin={quote(self.join_pin, safe='')}"
                 conn.request(
                     "GET",
-                    f"/api/events?token={quote(self.token, safe='')}",
+                    f"/api/events?{qs}",
                     headers={"Accept": "text/event-stream", "Cache-Control": "no-cache"},
                 )
                 resp = conn.getresponse()
                 if resp.status == 403:
                     self._emit_status("令牌无效或主机已重置 (403)")
+                    break
+                if resp.status in (401, 429):
+                    err_raw = resp.read().decode("utf-8", errors="replace")
+                    try:
+                        err_msg = json.loads(err_raw).get("error", "加入密码校验失败")
+                    except Exception:
+                        err_msg = "加入密码校验失败或已被拒绝连接"
+                    self._emit_status(err_msg)
                     break
                 if resp.status != 200:
                     raise RuntimeError(f"HTTP {resp.status}")

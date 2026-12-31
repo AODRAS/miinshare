@@ -41,6 +41,7 @@ class QuickSaveFileActivity : Activity() {
                 when (res) {
                     is ApiResult.Success -> Toast.makeText(appCtx, "已保存到 ${res.data}", Toast.LENGTH_LONG).show()
                     is ApiResult.AuthError -> Toast.makeText(appCtx, res.message, Toast.LENGTH_LONG).show()
+                    is ApiResult.PinError -> Toast.makeText(appCtx, res.message, Toast.LENGTH_LONG).show()
                     is ApiResult.Error -> Toast.makeText(appCtx, res.message, Toast.LENGTH_LONG).show()
                 }
             }

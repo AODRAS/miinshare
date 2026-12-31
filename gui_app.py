@@ -30,6 +30,7 @@ from server import (
     MAX_FILES,
     MAX_HISTORY,
     REPO_URL,
+    generate_join_pin,
     rotate_server_token,
     save_token_preference,
     start_background_server,
@@ -57,6 +58,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--download-dir", default=None, help="手机上传文件的保存目录")
     parser.add_argument("--poll-interval", type=float, default=DEFAULT_POLL_INTERVAL, help="剪贴板轮询间隔（秒）")
     parser.add_argument("--remember-token", action="store_true", help="记住配对令牌（重启免重扫码）")
+    parser.add_argument("--join-pin", action="store_true", help="启用 4 位随机数字加入密码")
     return parser.parse_args(argv)
 
 
@@ -103,6 +105,7 @@ def main(argv: list[str] | None = None) -> int:
             poll_interval=args.poll_interval,
             auto_fallback_port=True,
             remember_token=True if args.remember_token else None,
+            enable_join_pin=bool(args.join_pin),
         )
     except Exception as exc:
         root.withdraw()
@@ -141,7 +144,7 @@ def main(argv: list[str] | None = None) -> int:
     ).pack(side="left")
     run_badge = tk.Label(
         header,
-        text="● 运行中",
+        text="● 多设备主机",
         font=("Microsoft YaHei UI", 10, "bold"),
         bg="#f4f6f9",
         fg="#16a34a",
@@ -393,7 +396,7 @@ def main(argv: list[str] | None = None) -> int:
         feedback_var.set("已退出外部同步组，恢复本机主机模式")
         last_rendered_version["value"] = -1
 
-    def connect_to_remote(raw_url: str, display_hint: str = "") -> None:
+    def connect_to_remote(raw_url: str, display_hint: str = "", join_pin: str = "") -> None:
         parsed = parse_pairing_url(raw_url)
         if not parsed:
             messagebox.showwarning("地址无效", "请提供包含 ?token=... 的完整局域网配对地址")
@@ -408,6 +411,7 @@ def main(argv: list[str] | None = None) -> int:
             host=r_host,
             port=r_port,
             token=r_token,
+            join_pin=join_pin,
             download_dir=server.store.download_dir,
             poll_interval=args.poll_interval,
             on_state=lambda st: root.after(0, lambda: render_records(st, force=False)),
@@ -467,7 +471,26 @@ def main(argv: list[str] | None = None) -> int:
             width=54,
             relief="solid",
             bd=1,
-        ).pack(fill="x", ipady=5, pady=(0, 8))
+        ).pack(fill="x", ipady=5, pady=(0, 6))
+
+        pin_join_row = tk.Frame(wrap, bg="#f4f6f9")
+        pin_join_row.pack(fill="x", pady=(0, 8))
+        tk.Label(
+            pin_join_row,
+            text="4位加入密码（对方开启时填写）：",
+            font=("Microsoft YaHei UI", 8),
+            bg="#f4f6f9",
+            fg="#475569",
+        ).pack(side="left")
+        join_pin_var = tk.StringVar()
+        tk.Entry(
+            pin_join_row,
+            textvariable=join_pin_var,
+            font=("Consolas", 10, "bold"),
+            width=8,
+            relief="solid",
+            bd=1,
+        ).pack(side="left", padx=(6, 0), ipady=2)
 
         bt_status_var = tk.StringVar(value="")
 
@@ -507,8 +530,9 @@ def main(argv: list[str] | None = None) -> int:
                                 f"对端设备：{got_name}\n地址：{got_url.split('?')[0]}\n\n确认加入该设备的同步组？",
                                 parent=dlg,
                             ):
+                                jp = join_pin_var.get().strip()
                                 dlg.destroy()
-                                connect_to_remote(got_url, got_name)
+                                connect_to_remote(got_url, got_name, jp)
                         else:
                             bt_status_var.set(str(res))
 
@@ -531,7 +555,9 @@ def main(argv: list[str] | None = None) -> int:
         tk.Button(
             row_btns,
             text="确认加入同步组",
-            command=lambda: (dlg.destroy(), connect_to_remote(entry_var.get())),
+            command=lambda: (
+                lambda u, p: (dlg.destroy(), connect_to_remote(u, "", p))
+            )(entry_var.get(), join_pin_var.get().strip()),
             font=("Microsoft YaHei UI", 9),
             bg="#2563eb",
             fg="#ffffff",
@@ -587,6 +613,70 @@ def main(argv: list[str] | None = None) -> int:
     bt_btn.config(command=on_toggle_bt_server)
     join_btn.pack(side="left", expand=True, fill="x", padx=(0, 5))
     bt_btn.pack(side="left", expand=True, fill="x", padx=(5, 0))
+
+    # 可选 4 位加入密码行（错 5 次锁定该设备，换新密码解锁）
+    pin_row = tk.Frame(left_col, bg="#f4f6f9")
+    pin_row.pack(fill="x", pady=(0, 6))
+
+    pin_enabled_var = tk.BooleanVar(value=bool(server.join_pin))
+    pin_display_var = tk.StringVar(value=f"密码：{server.join_pin}" if server.join_pin else "未启用")
+
+    def on_toggle_pin() -> None:
+        if pin_enabled_var.get():
+            new_pin = generate_join_pin()
+            server.set_join_pin(new_pin)
+            pin_display_var.set(f"密码：{new_pin}")
+            pin_rotate_btn.config(state="normal")
+            feedback_var.set(f"已启用 4 位加入密码：{new_pin}（错 5 次拒绝该设备，需换新密码）")
+        else:
+            server.set_join_pin(None)
+            pin_display_var.set("未启用")
+            pin_rotate_btn.config(state="disabled")
+            feedback_var.set("已关闭 4 位加入密码")
+
+    def on_rotate_pin() -> None:
+        new_pin = generate_join_pin()
+        server.set_join_pin(new_pin)
+        pin_enabled_var.set(True)
+        pin_display_var.set(f"密码：{new_pin}")
+        feedback_var.set(f"已更换新密码：{new_pin}（已清零并解封旧锁定设备）")
+
+    tk.Checkbutton(
+        pin_row,
+        text="4位加入密码",
+        variable=pin_enabled_var,
+        command=on_toggle_pin,
+        font=("Microsoft YaHei UI", 8),
+        bg="#f4f6f9",
+        activebackground="#f4f6f9",
+        fg="#334155",
+        cursor="hand2",
+    ).pack(side="left")
+
+    tk.Label(
+        pin_row,
+        textvariable=pin_display_var,
+        font=("Consolas", 10, "bold"),
+        bg="#f4f6f9",
+        fg="#dc2626",
+        padx=6,
+    ).pack(side="left")
+
+    pin_rotate_btn = tk.Button(
+        pin_row,
+        text="换新密码",
+        command=on_rotate_pin,
+        font=("Microsoft YaHei UI", 8),
+        bg="#ffffff",
+        fg="#475569",
+        relief="solid",
+        bd=1,
+        padx=7,
+        pady=1,
+        state="normal" if server.join_pin else "disabled",
+        cursor="hand2",
+    )
+    pin_rotate_btn.pack(side="right")
 
     token_row = tk.Frame(left_col, bg="#f4f6f9")
     token_row.pack(fill="x", pady=(0, 6))

@@ -323,7 +323,7 @@
     <header>
       <div class="brand">
         <h1>miinshare</h1>
-        <span id="pcNameSubtitle">v0.7.0 · 局域网剪贴板</span>
+        <span id="pcNameSubtitle">v0.8.0 · 局域网剪贴板</span>
       </div>
       <div class="status-pill" id="statusPill">
         <span class="dot" id="statusDot"></span>
@@ -332,6 +332,18 @@
     </header>
 
     <div class="banner" id="errorBanner"></div>
+
+    <!-- 4 位加入密码验证卡片（主机启用密码时显示） -->
+    <section class="card" id="pinCard" style="display:none">
+      <div class="card-header">
+        <h2 class="card-title">输入 4 位加入密码</h2>
+        <span class="meta">错 5 次将锁定本设备</span>
+      </div>
+      <div class="btn-row">
+        <input id="pinInput" type="tel" maxlength="4" placeholder="主机屏幕上的 4 位数字" style="flex:1;padding:10px 12px;border-radius:10px;border:1px solid var(--border);background:var(--surface);color:var(--text);font-size:18px;letter-spacing:4px;text-align:center;" />
+        <button type="button" class="btn-primary" id="pinSubmitBtn" style="flex:0 0 110px">验证加入</button>
+      </div>
+    </section>
 
     <!-- 电脑当前剪贴板 -->
     <section class="card">
@@ -402,6 +414,7 @@
       const params = new URLSearchParams(window.location.search);
       const TOKEN = (params.get("token") || "").trim();
       const SHARED_INIT = params.get("shared");
+      let JOIN_PIN = (params.get("pin") || "").trim();
       const encoder = new TextEncoder();
 
       // 动态注入带当前 token 的 PWA manifest 并注册极简 Service Worker
@@ -432,6 +445,9 @@
       const statusText = document.getElementById("statusText");
       const pcNameSubtitle = document.getElementById("pcNameSubtitle");
       const errorBanner = document.getElementById("errorBanner");
+      const pinCard = document.getElementById("pinCard");
+      const pinInput = document.getElementById("pinInput");
+      const pinSubmitBtn = document.getElementById("pinSubmitBtn");
       const currentMeta = document.getElementById("currentMeta");
       const currentBox = document.getElementById("currentBox");
       const copyCurrentBtn = document.getElementById("copyCurrentBtn");
@@ -545,7 +561,7 @@
       function renderState(next) {
         state = next;
         if (state.pc_info && state.pc_info.display_name) {
-          pcNameSubtitle.textContent = `v0.7.0 · ${state.pc_info.display_name}`;
+          pcNameSubtitle.textContent = `v0.8.0 · ${state.pc_info.display_name}`;
         }
         limitMeta.textContent = `上限 ${formatBytes(state.max_bytes)}`;
         if (state.max_file_bytes) {
@@ -660,7 +676,8 @@
           nameEl.textContent = f.name;
           card.appendChild(nameEl);
 
-          const dlUrl = `/api/files/${encodeURIComponent(f.id)}?token=${encodeURIComponent(TOKEN)}`;
+          const dlUrl = `/api/files/${encodeURIComponent(f.id)}?token=${encodeURIComponent(TOKEN)}` +
+            (JOIN_PIN ? `&pin=${encodeURIComponent(JOIN_PIN)}` : "");
           if (f.kind === "image") {
             const img = document.createElement("img");
             img.className = "file-thumb";
@@ -704,11 +721,10 @@
             uploadStatus.textContent = `正在上传 (${i + 1}/${fileObjList.length})：${file.name} (${formatBytes(file.size)})…`;
             const res = await fetch("/api/files", {
               method: "POST",
-              headers: {
-                "X-MiinShare-Token": TOKEN,
+              headers: authHeaders({
                 "X-File-Name": encodeURIComponent(file.name || "file.bin"),
                 "Content-Type": file.type || "application/octet-stream",
-              },
+              }),
               body: file,
             });
             const data = await res.json().catch(() => ({}));
@@ -737,18 +753,68 @@
         }
       }
 
+      function authHeaders(extra = {}) {
+        const h = { "X-MiinShare-Token": TOKEN, ...extra };
+        if (JOIN_PIN) h["X-MiinShare-Pin"] = JOIN_PIN;
+        return h;
+      }
+
+      async function verifyPinAndConnect() {
+        const pin = (pinInput.value || "").trim();
+        if (!/^\d{4}$/.test(pin)) {
+          showError("请输入 4 位数字加入密码");
+          return;
+        }
+        pinSubmitBtn.disabled = true;
+        try {
+          const res = await fetch("/api/verify-pin", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "X-MiinShare-Token": TOKEN },
+            body: JSON.stringify({ pin }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (res.status === 403) {
+            handleAuthFailure();
+            return;
+          }
+          if (!res.ok) {
+            showError(data.error || "加入密码错误");
+            return;
+          }
+          JOIN_PIN = pin;
+          pinCard.style.display = "none";
+          showError("");
+          if (data.state) renderState(data.state);
+          if (eventSource) { eventSource.close(); eventSource = null; }
+          connectSSE();
+          showToast("密码验证通过，已连接");
+        } catch (_) {
+          showError("网络异常，无法验证密码");
+        } finally {
+          pinSubmitBtn.disabled = false;
+        }
+      }
+
       async function fetchState(silent = false) {
         if (authFailed) return;
         try {
           const res = await fetch("/api/state", {
-            headers: { "X-MiinShare-Token": TOKEN },
+            headers: authHeaders(),
             cache: "no-store",
           });
           if (res.status === 403) {
             handleAuthFailure();
             return;
           }
+          if (res.status === 401 || res.status === 429) {
+            const data = await res.json().catch(() => ({}));
+            pinCard.style.display = "block";
+            setStatus("warn", res.status === 429 ? "已拒绝连接" : "需输入密码");
+            showError(data.error || "主机已启用 4 位加入密码，请先输入验证");
+            return;
+          }
           if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          pinCard.style.display = "none";
           const data = await res.json();
           if (data.version !== state.version || !silent) {
             renderState(data);
@@ -771,10 +837,9 @@
         try {
           const res = await fetch("/api/clipboard", {
             method: "POST",
-            headers: {
+            headers: authHeaders({
               "Content-Type": "application/json; charset=utf-8",
-              "X-MiinShare-Token": TOKEN,
-            },
+            }),
             body: JSON.stringify({ text }),
           });
           const data = await res.json().catch(() => ({}));
@@ -841,7 +906,9 @@
           startFallbackPolling();
           return;
         }
-        eventSource = new EventSource(`/api/events?token=${encodeURIComponent(TOKEN)}`);
+        const evUrl = `/api/events?token=${encodeURIComponent(TOKEN)}` +
+          (JOIN_PIN ? `&pin=${encodeURIComponent(JOIN_PIN)}` : "");
+        eventSource = new EventSource(evUrl);
         eventSource.addEventListener("open", () => {
           setStatus("ok", "实时同步");
           stopFallbackPolling();
@@ -876,6 +943,8 @@
       });
       pickFileBtn.addEventListener("click", () => fileInput.click());
       fileInput.addEventListener("change", () => uploadSelectedFiles(fileInput.files));
+      pinSubmitBtn.addEventListener("click", verifyPinAndConnect);
+      pinInput.addEventListener("keydown", (e) => { if (e.key === "Enter") verifyPinAndConnect(); });
 
       fetchState(false);
       connectSSE();
